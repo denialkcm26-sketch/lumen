@@ -580,7 +580,7 @@ document.addEventListener('click', (e) => {
   if (d.dlurl) { L.download(d.dlurl).then((ok) => toast(ok === false ? 'This file can’t be downloaded.' : 'Downloading to Downloads › Lumen')); return; }
   if (d.show) { const x = S.dl[d.show]; if (x) L.showFile(x.path); return; }
   if (d.hero) { S.hero += +d.hero; drawHero(); return; }
-  if (d.cat) { S.cat = d.cat; S.hero = 0; S.q = ''; $('q').value = ''; renderPills(); if (location.hash && location.hash !== '#home') location.hash = 'home'; else renderView(); window.scrollTo(0, 0); return; }
+  if (d.cat) { S.cat = d.cat; S.hero = 0; S.q = ''; $('q').value = ''; renderPills(); if (location.hash && location.hash !== '#home') location.hash = 'home'; else renderView(); window.scrollTo(0, 0); $('main').scrollTo(0, 0); return; }
   if (d.serv) { const i = S.serv.indexOf(d.serv); i < 0 ? S.serv.push(d.serv) : S.serv.splice(i, 1); store.set('serv', S.serv); renderSettings(); return; }
   if (d.retry !== undefined) { renderView(); return; }
   if (t.id === 'clr') { S.q = ''; $('q').value = ''; renderView(); return; }

@@ -59,6 +59,25 @@ a.btn{color:inherit}
 .upd .bar u{display:block;height:100%;width:0;border-radius:3px;background:var(--amber);transition:width .25s}
 .upd.busy .bar{display:block}
 </style>
+<style>
+/* Header and side column stay put; only the content column scrolls */
+#main{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
+.side{scrollbar-width:none}
+@media(min-width:901px){
+html,body{overflow:hidden}
+.app{height:100%;align-items:stretch}
+.panel{height:100%;display:flex;flex-direction:column}
+.top{flex:none}
+.grid{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+.side{min-height:0;overflow-y:auto}
+#main{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;margin-right:-6px}
+.note{flex:none;margin-top:10px}
+}
+@media(max-width:900px){
+.top{position:sticky;top:0;z-index:6;margin:-12px -12px 14px;padding:12px;border-radius:20px 20px 16px 16px;background:rgba(28,24,22,.88);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+}
+@media(min-width:761px) and (max-width:900px){.top{margin:-18px -18px 16px;padding:18px}}
+</style>
 </head>
 <body>
 
