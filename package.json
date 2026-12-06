@@ -24,15 +24,7 @@
       "renderer/**"
     ],
     "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
+      "target": "dmg",
       "category": "public.app-category.entertainment"
     },
     "win": {
@@ -45,9 +37,6 @@
     "linux": {
       "target": "AppImage",
       "category": "AudioVideo"
-    },
-    "dmg": {
-      "title": "Lumen"
     }
   }
 }
