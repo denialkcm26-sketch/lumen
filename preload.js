@@ -5,5 +5,9 @@ contextBridge.exposeInMainWorld('lumen', {
   download: (url) => ipcRenderer.invoke('download', url),
   showFile: (p) => ipcRenderer.invoke('show-file', p),
   onDownload: (cb) => ipcRenderer.on('dl', (_e, d) => cb(d)),
-  platform: process.platform
+  platform: process.platform,
+  appVersion: () => ipcRenderer.invoke('app-version'),
+  checkUpdate: () => ipcRenderer.invoke('update-check'),
+  installUpdate: () => ipcRenderer.invoke('update-install'),
+  onUpdate: (cb) => ipcRenderer.on('update', (_e, d) => cb(d))
 });

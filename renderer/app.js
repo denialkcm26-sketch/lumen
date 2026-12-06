@@ -302,7 +302,9 @@ function renderSettings() {
   <label class="fld">YouTube Data API key<input id="kYt" value="${esc(S.keys.yt)}" autocomplete="off" spellcheck="false"></label>
   <p class="empty" style="margin-top:-6px">Official lecture and documentary channels. Create one in <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" style="color:var(--amber)">Google Cloud Console</a>.</p>
   <button class="btn w" type="submit">Save keys</button></form></div>
+  ${L.checkUpdate ? `<div class="msg" style="margin-top:18px;border-style:solid"><span>App updates · you have Lumen <b id="appVer">…</b>. Lumen checks for new versions when it opens.</span><button class="btn" id="updCheck" data-upd="check">Check for updates</button></div>` : ''}
   <p class="empty">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability data by JustWatch via TMDB.</p></section>`;
+  if (L.appVersion) L.appVersion().then((v) => { if ($('appVer')) $('appVer').textContent = v; });
 }
 
 /* ---------- detail sheet ---------- */
@@ -516,6 +518,41 @@ $('sform').addEventListener('submit', (e) => {
   S.user = { name: nm.charAt(0).toUpperCase() + nm.slice(1), email: em }; store.set('user', S.user);
   $('spass').value = ''; closeSheets(); renderUser(); if (location.hash === '#profile') renderProfile();
   toast('Signed in on this computer.');
+});
+
+
+/* ---------- in-app updates (desktop app only) ---------- */
+let updLater = false;
+function updBox(title, sub, actions, busy, pct) {
+  $('updT').textContent = title; $('updS').textContent = sub || '';
+  $('updA').innerHTML = actions || '';
+  $('upd').classList.toggle('busy', !!busy);
+  $('updBar').style.width = (pct || 0) + '%';
+  $('upd').classList.add('on');
+}
+function onUpdate(u) {
+  if (u.state === 'available') { if (updLater) return; updBox('Lumen ' + u.version + ' is available', 'You have ' + u.current + '. The update installs itself and Lumen restarts.', '<button class="btn w" data-upd="go">Update now</button><button class="btn" data-upd="later">Later</button>'); }
+  else if (u.state === 'downloading') { const pct = u.total ? Math.round(u.received / u.total * 100) : 0; updBox('Downloading update…', u.total ? pct + '% of ' + bytes(u.total) : bytes(u.received), '', true, pct); }
+  else if (u.state === 'installing') updBox('Installing Lumen ' + u.version + '…', 'Almost done.', '', true, 100);
+  else if (u.state === 'restarting') updBox('Restarting Lumen…', 'It reopens by itself in a few seconds.', '', true, 100);
+  else if (u.state === 'error') updBox('Update didn’t finish', u.error, '<button class="btn w" data-upd="go">Try again</button>' + (u.page ? `<a class="btn" href="${esc(u.page)}" data-ext>Download page</a>` : '') + '<button class="btn" data-upd="later">Close</button>');
+}
+if (L.onUpdate) L.onUpdate(onUpdate);
+async function manualCheck() {
+  if (!L.checkUpdate) return;
+  const b = $('updCheck'); if (b) { b.disabled = true; b.textContent = 'Checking…'; }
+  try {
+    const u = await L.checkUpdate(); updLater = false;
+    if (u.available) onUpdate({ state: 'available', version: u.latest, current: u.current });
+    else toast('Lumen ' + u.current + ' is the newest version.');
+  } catch (e) { toast('Couldn’t check for updates (' + e.message + ').'); }
+  if (b) { b.disabled = false; b.textContent = 'Check for updates'; }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-upd]'); if (!b) return;
+  if (b.dataset.upd === 'go') { L.installUpdate(); onUpdate({ state: 'downloading', received: 0, total: 0 }); }
+  else if (b.dataset.upd === 'later') { updLater = true; $('upd').classList.remove('on'); }
+  else if (b.dataset.upd === 'check') manualCheck();
 });
 
 /* ---------- events ---------- */

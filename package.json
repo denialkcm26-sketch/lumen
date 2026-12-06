@@ -1,7 +1,7 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stream free and legal films, series, documentaries, lectures, audiobooks and radio.",
   "main": "main.js",
   "scripts": {
@@ -24,7 +24,10 @@
       "renderer/**"
     ],
     "mac": {
-      "target": "dmg",
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.entertainment"
     },
     "win": {

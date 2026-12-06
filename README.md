@@ -34,6 +34,18 @@ npm run dist:linux   # Lumen.AppImage
 
 The finished installers appear in the `dist` folder. Before you hand them out publicly, sign the Mac build with an Apple Developer ID and the Windows build with a code-signing certificate. Without signing, macOS and Windows show warnings when people open the app.
 
+## Updates
+
+Lumen updates itself. When it opens, and every six hours after that, it checks GitHub for a newer release. If there is one, it offers **Update now**. It then downloads the new version, replaces the app, and restarts. The same check is under Settings › Check for updates.
+
+To ship an update:
+1. Raise `version` in `package.json`, for example 0.2.0 → 0.2.1.
+2. Push to `main`.
+
+GitHub builds the installers and publishes release `v0.2.1`, and everyone's Lumen offers the update.
+
+On a Mac, Lumen must be in the Applications folder to update itself. If you later sign and notarize the app with an Apple Developer ID, keep this updater or switch to electron-updater.
+
 ## 3. Put it on a public link for your iPad
 
 The `renderer` folder is a complete static website, so any free static host can serve it.

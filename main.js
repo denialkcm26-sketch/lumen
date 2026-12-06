@@ -4,7 +4,9 @@
 const { app, BrowserWindow, shell, ipcMain, session } = require('electron');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawn, execFile } = require('child_process');
 
 const ROOT = path.join(__dirname, 'renderer');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -31,6 +33,114 @@ function startServer() {
 
 function isHttps(u) { try { return new URL(u).protocol === 'https:'; } catch { return false; } }
 
+
+/* ---------- in-app updates from GitHub Releases ----------
+   Checks the latest release, downloads the file for this computer, swaps it in and restarts.
+   Mac: replaces Lumen.app with the new one from the release's -mac.zip.
+   Windows: runs the new installer silently. Linux: replaces the AppImage. */
+const REPO = 'denialkcm26-sketch/lumen';
+let latest = null;
+let installing = false;
+const parts = (v) => String(v).replace(/^v/, '').split(/[.-]/).slice(0, 3).map((n) => parseInt(n, 10) || 0);
+const isNewer = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const sendUpdate = (d) => win && !win.isDestroyed() && win.webContents.send('update', d);
+
+function pickAsset(assets) {
+  if (process.platform === 'darwin') return assets.find((a) => /-mac\.zip$/i.test(a.name) && (process.arch === 'arm64') === /arm64/i.test(a.name));
+  if (process.platform === 'win32') return assets.find((a) => /setup.*\.exe$/i.test(a.name));
+  return assets.find((a) => /\.AppImage$/i.test(a.name));
+}
+
+async function checkUpdate() {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Lumen' } });
+  if (!r.ok) throw new Error('GitHub answered ' + r.status);
+  const j = await r.json();
+  const v = String(j.tag_name || '').replace(/^v/, '');
+  const asset = /^\d+\.\d+\.\d+/.test(v) ? pickAsset(j.assets || []) : null;
+  latest = asset ? { version: v, asset, page: j.html_url } : null;
+  return { current: app.getVersion(), latest: v, available: !!asset && isNewer(v, app.getVersion()), page: j.html_url, notes: j.body || '' };
+}
+
+async function download(url, dest) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'Lumen' } });
+  if (!r.ok || !r.body) throw new Error('Download failed (' + r.status + ')');
+  const total = +r.headers.get('content-length') || 0;
+  const out = fs.createWriteStream(dest);
+  const reader = r.body.getReader();
+  let got = 0, last = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (!out.write(Buffer.from(value))) await new Promise((res) => out.once('drain', res));
+    if (Date.now() - last > 250) { last = Date.now(); sendUpdate({ state: 'downloading', received: got, total }); }
+  }
+  await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+  if (total && got !== total) throw new Error('Download was cut short. Try again.');
+}
+
+async function installUpdate() {
+  if (installing) return;
+  installing = true;
+  try {
+    if (!latest) await checkUpdate();
+    if (!latest || !isNewer(latest.version, app.getVersion())) throw new Error('Lumen is already up to date.');
+    if (process.platform === 'darwin') {
+      const bundle = path.resolve(app.getPath('exe'), '..', '..', '..');
+      if (!bundle.endsWith('.app') || bundle.startsWith('/Volumes/') || bundle.includes('AppTranslocation')) throw new Error('Drag Lumen into your Applications folder, open it from there, then update.');
+      fs.accessSync(path.dirname(bundle), fs.constants.W_OK);
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-update-'));
+    const file = path.join(dir, latest.asset.name);
+    sendUpdate({ state: 'downloading', received: 0, total: latest.asset.size || 0 });
+    await download(latest.asset.browser_download_url, file);
+    sendUpdate({ state: 'installing', version: latest.version });
+
+    if (process.platform === 'darwin') {
+      const bundle = path.resolve(app.getPath('exe'), '..', '..', '..');
+      await new Promise((res, rej) => execFile('/usr/bin/ditto', ['-x', '-k', file, dir], (e) => (e ? rej(new Error('Could not unpack the update.')) : res())));
+      const fresh = fs.readdirSync(dir).find((n) => n.endsWith('.app'));
+      if (!fresh) throw new Error('The update package had no app inside.');
+      const script = path.join(dir, 'swap.sh');
+      fs.writeFileSync(script, [
+        '#!/bin/bash',
+        `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done`,
+        `OLD=${shq(bundle)}`,
+        `NEW=${shq(path.join(dir, fresh))}`,
+        'rm -rf "$OLD.previous"',
+        'if mv "$OLD" "$OLD.previous"; then',
+        '  if mv "$NEW" "$OLD"; then rm -rf "$OLD.previous"; else mv "$OLD.previous" "$OLD"; fi',
+        'fi',
+        'xattr -cr "$OLD" 2>/dev/null',
+        'open "$OLD"',
+        ''
+      ].join('\n'), { mode: 0o755 });
+      spawn('/bin/bash', [script], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      const target = process.env.APPIMAGE;
+      if (!target) throw new Error('Updates work when Lumen runs from its AppImage.');
+      fs.copyFileSync(file, target + '.new');
+      fs.chmodSync(target + '.new', 0o755);
+      fs.renameSync(target + '.new', target);
+      spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
+    }
+    sendUpdate({ state: 'restarting', version: latest.version });
+    setTimeout(() => app.quit(), 600);
+  } catch (e) {
+    installing = false;
+    const msg = e.code === 'EACCES' || e.code === 'EPERM' ? 'Lumen can’t write to its folder. Move it into Applications and try again.' : e.message;
+    sendUpdate({ state: 'error', error: msg, page: latest && latest.page });
+  }
+}
+
+function autoCheck() {
+  if (!app.isPackaged) return;
+  checkUpdate().then((u) => { if (u.available) sendUpdate({ state: 'available', version: u.latest, current: u.current }); }).catch(() => {});
+}
+
 async function createWindow() {
   origin = origin || await startServer();
   win = new BrowserWindow({
@@ -40,6 +150,7 @@ async function createWindow() {
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (isHttps(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) { e.preventDefault(); if (isHttps(url)) shell.openExternal(url); } });
+  win.webContents.once('did-finish-load', () => setTimeout(autoCheck, 4000));
   win.loadURL(origin + '/');
 }
 
@@ -65,6 +176,11 @@ app.whenReady().then(() => {
     const dir = path.join(app.getPath('downloads'), 'Lumen');
     if (typeof p === 'string' && path.normalize(p).startsWith(dir)) shell.showItemInFolder(p);
   });
+
+  ipcMain.handle('app-version', () => app.getVersion());
+  ipcMain.handle('update-check', () => checkUpdate());
+  ipcMain.handle('update-install', () => { installUpdate(); return true; });
+  setInterval(autoCheck, 6 * 60 * 60 * 1000);
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
