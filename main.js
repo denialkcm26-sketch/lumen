@@ -1,7 +1,7 @@
 // Lumen desktop app: main process.
 // Serves the interface from a private local web server (YouTube embeds refuse file:// pages),
 // opens outside links in the default browser, and saves downloads to ~/Downloads/Lumen.
-const { app, BrowserWindow, shell, ipcMain, session, Menu } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, session, Menu, components } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -155,6 +155,8 @@ function openService(url) {
     webPreferences: { partition: 'persist:services', contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   svcWindows.set(host, w);
+  // Streaming sites check the browser: present Lumen's service windows as the Chrome they are built on
+  w.webContents.setUserAgent(w.webContents.getUserAgent().replace(/\s(Electron|Lumen)\/\S+/gi, ''));
   w.on('closed', () => svcWindows.delete(host));
   // Links that would open a new window stay in this one
   w.webContents.setWindowOpenHandler(({ url: u }) => { if (isHttps(u)) w.loadURL(u); return { action: 'deny' }; });
@@ -186,7 +188,11 @@ async function createWindow() {
   win.loadURL(origin + '/');
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // castLabs Electron: wait until the Widevine DRM module is installed (downloaded from Google on first run)
+  if (components && components.whenReady) {
+    try { await components.whenReady(); console.log('Widevine ready', components.status()); } catch (e) { console.warn('Widevine not available:', e); }
+  }
   session.defaultSession.on('will-download', (_e, item) => {
     const dir = path.join(app.getPath('downloads'), 'Lumen');
     fs.mkdirSync(dir, { recursive: true });

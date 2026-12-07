@@ -172,6 +172,32 @@ async function ytTrending(k = 'learn') {
   const j = await ytGet(`https://www.googleapis.com/youtube/v3/videos?part=snippet&chart=mostPopular&maxResults=24&regionCode=${S.region}`);
   return (j.items || []).map((i) => ytItem(i.id, i.snippet, k));
 }
+// Official channels that post full-length films and documentaries (licensed by the rights holders)
+const FILM_CHANNELS = ['FilmRise Movies', 'Popcornflix', 'Paramount Movies', 'Movie Central', 'Timeless Classic Movies'];
+const DOCU_CHANNELS = ['DW Documentary', 'Free Documentary', 'Free Documentary - History', 'Real Stories', 'Timeline - World History Documentaries'];
+async function ytChannelId(name) {
+  const ids = store.get('ytch', {});
+  if (ids[name]) return ids[name];
+  const j = await ytGet(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=1&q=${encodeURIComponent(name)}`);
+  const id = j.items && j.items[0] && j.items[0].snippet.channelId;
+  if (id) { ids[name] = id; store.set('ytch', ids); }
+  return id;
+}
+const isoMin = (d) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?/.exec(d || '') || []; return (+m[1] || 0) * 60 + (+m[2] || 0); };
+// Latest uploads of a channel that are long enough to be a full film or documentary and allowed to play in other apps
+async function ytChannelLong(name, k, minMinutes, max = 30) {
+  const id = await ytChannelId(name); if (!id) return [];
+  const pl = await ytGet(`https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${max}&playlistId=UU${id.slice(2)}`);
+  const items = (pl.items || []).map((i) => i.snippet).filter((sn) => sn.resourceId && sn.title !== 'Private video' && sn.title !== 'Deleted video');
+  if (!items.length) return [];
+  const v = await ytGet(`https://www.googleapis.com/youtube/v3/videos?part=contentDetails,status&id=${items.map((sn) => sn.resourceId.videoId).join(',')}`);
+  const ok = new Map((v.items || []).filter((x) => x.status.embeddable && isoMin(x.contentDetails.duration) >= minMinutes).map((x) => [x.id, isoMin(x.contentDetails.duration)]));
+  return items.filter((sn) => ok.has(sn.resourceId.videoId)).map((sn) => { const x = ytItem(sn.resourceId.videoId, sn, k); x.len = Math.floor(ok.get(sn.resourceId.videoId) / 60) + 'h ' + (ok.get(sn.resourceId.videoId) % 60) + 'm'; x.lic = 'Official channel · free'; return x; });
+}
+const mixNewest = (lists) => lists.flat().sort((a, b) => String(b.y).localeCompare(String(a.y)));
+const ytFilms = async () => mixNewest(await Promise.all(FILM_CHANNELS.map((n) => ytChannelLong(n, 'movie', 60, 25).catch(() => []))));
+const ytDocs = async () => mixNewest(await Promise.all(DOCU_CHANNELS.map((n) => ytChannelLong(n, 'doc', 25, 20).catch(() => []))));
+
 const DOC_TOPICS = [
   ['Space', 'Planets, black holes and missions', 'space universe full documentary'],
   ['World War II', 'Battles, leaders and the home front', 'world war 2 full documentary'],
@@ -270,6 +296,7 @@ function row(title, sub, loader, opts = {}) {
     } catch (e) {
       if (tok !== renderToken || !$(id)) return;
       if (opts.hero && !S.heroPool.length && $('heroSlot')) $('heroSlot').innerHTML = '';
+      if (opts.hideIfMissing && /isn’t available/.test(e.message)) { $(id).remove(); return; }
       const need = e.message === 'nosvc' ? '<span>Choose your streaming services in Settings to see what’s new on them.</span><a class="btn" href="#preferences">Open settings</a>' : opts.needs ? `<span>${esc(opts.needs)}</span><a class="btn" href="#preferences">Open settings</a>` : (/isn’t available/.test(e.message) ? `<span>${esc(e.message)}.</span><a class="btn" href="#preferences">Settings</a>` : `<span>Couldn’t load this row (${esc(e.message)}). Check your connection.</span><button class="btn" data-retry>Retry</button>`);
       $(id).querySelector('.strip,.gridc').outerHTML = `<div class="msg">${need}</div>`;
     }
@@ -336,8 +363,10 @@ function renderHome() {
     h += rowNewSeries({ more: 'tv' });
     h += freeRow({ more: 'movie' });
     h += rowFreeSeries({ more: 'tv' });
-    h += rowFreeOn('Plex', 'movie');
-    h += rowFreeOn('YouTube', 'movie');
+    h += S.keys.yt ? row('Full films free on YouTube', 'FilmRise, Popcornflix, Paramount Movies and more · play in Lumen', ytFilms) : '';
+    h += S.keys.tmdb ? '<div class="rh" style="margin-top:26px"><h2 style="font-size:24px">Free movies on streaming services</h2></div>' : '';
+    if (S.keys.tmdb) ['Plex', 'Pluto TV', 'Tubi', 'YouTube', 'Rakuten TV', 'Fandango at Home'].forEach((n) => { h += rowFreeOn(n, 'movie', { hideIfMissing: 1 }); });
+    h += S.keys.yt ? row('Full documentaries', 'DW, Free Documentary, Real Stories, Timeline · play in Lumen', ytDocs, { more: 'doc' }) : '';
     h += topicRows();
     h += row('Classic films', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: tm ? 0 : 1 });
     h += tmdbRow('Blockbusters this week', 'Opens in ' + (S.serv.join(', ') || 'your services'), '/trending/movie/week', '', { more: 'block' });
@@ -347,11 +376,8 @@ function renderHome() {
     h += row('Audiobooks', 'LibriVox', () => iaSearch(Q.books, 'listen', 18), { more: 'listen' });
   } else if (c === 'movie') {
     h += freeRow({ hero: 1 });
-    h += rowFreeOn('Plex', 'movie');
-    h += rowFreeOn('Pluto TV', 'movie');
-    h += rowFreeOn('Tubi', 'movie');
-    h += rowFreeOn('YouTube', 'movie');
-    h += rowFreeOn('Fandango at Home', 'movie');
+    h += S.keys.yt ? row('Full films free on YouTube', 'Official channels · play in Lumen', ytFilms) : '';
+    if (S.keys.tmdb) ['Plex', 'Pluto TV', 'Tubi', 'YouTube', 'Rakuten TV', 'Fandango at Home'].forEach((n) => { h += rowFreeOn(n, 'movie', { hideIfMissing: 1 }); });
     h += row('Most watched classics', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 30), { hero: 1 });
     h += row('Sci-fi and horror', '', () => iaSearch(Q.scifi, 'movie', 24));
     h += row('Noir, crime and mystery', '', () => iaSearch(Q.noir, 'movie', 24));
@@ -361,11 +387,11 @@ function renderHome() {
   } else if (c === 'tv') {
     h += rowNewSeries({ hero: 1 });
     h += rowFreeSeries({ hero: 1 });
-    h += rowFreeOn('Plex', 'tv');
-    h += rowFreeOn('Pluto TV', 'tv');
+    if (S.keys.tmdb) ['Plex', 'Pluto TV', 'Tubi'].forEach((n) => { h += rowFreeOn(n, 'tv', { hideIfMissing: 1 }); });
     h += tmdbRowL('Popular series', '', () => tmList('/trending/tv/week', '', 'tv'));
     h += row('Classic TV', 'Full episodes, play in Lumen', () => iaSearch(Q.tv, 'tv', 36), { hero: 1, grid: 1 });
   } else if (c === 'doc') {
+    h += S.keys.yt ? row('Full documentaries', 'DW, Free Documentary, Real Stories, Timeline', ytDocs, { hero: 1 }) : '';
     h += topicRows({ hero: 1 });
     h += docYtRow({ hero: 1 });
     h += row('Documentaries', 'Internet Archive', () => iaSearch(Q.docs, 'doc', 48), { hero: 1, grid: 1 });
@@ -381,7 +407,8 @@ function renderHome() {
       h += row('Trending on YouTube', 'In your country', () => ytTrending(), { hero: 1 });
       h += topicRows();
       h += row('Lectures and explainers', 'MIT, Khan Academy, CrashCourse, NASA', async () => (await Promise.all(CHANNELS.map(([, ch]) => ytUploads(ch, 6).catch(() => [])))).flat());
-      h += row('Full-length films', 'Free on YouTube, where the owner allows playing here', () => ytSearch('full movie free official', 'movie', { max: 24, recent: false }));
+      FILM_CHANNELS.forEach((n) => { h += row(n, 'Full films · official channel', () => ytChannelLong(n, 'movie', 60, 30)); });
+      DOCU_CHANNELS.forEach((n) => { h += row(n, 'Full documentaries · official channel', () => ytChannelLong(n, 'doc', 25, 30)); });
     }
   } else if (c === 'block') {
     h += rowNewFilms({ hero: 1 });

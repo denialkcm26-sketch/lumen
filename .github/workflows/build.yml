@@ -33,6 +33,20 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      # Widevine VMP signing (castLabs EVS) so Netflix, HBO Max and Prime Video can play inside Lumen
+      - if: runner.os != 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os != 'Linux'
+        shell: bash
+        env:
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+        run: |
+          if [ -z "$EVS_ACCOUNT_NAME" ]; then echo "No EVS secrets yet: building without VMP signing"; exit 0; fi
+          python -m pip install --upgrade castlabs-evs
+          EVS_NO_ASK=1 python -m castlabs_evs.account reauth
       # Mac: build Apple-chip and Intel one after the other, so the two disk images don't clash
       - if: runner.os == 'macOS'
         run: |
@@ -41,10 +55,14 @@ jobs:
           codesign --verify --deep --strict --verbose=2 dist/apple-chip/mac-arm64/Lumen.app
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
       - if: runner.os != 'macOS'
         run: npx electron-builder ${{ matrix.target }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
       - uses: actions/upload-artifact@v4
         with:
           name: Lumen-${{ runner.os }}
