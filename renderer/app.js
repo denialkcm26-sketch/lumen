@@ -254,7 +254,12 @@ const skelRow = (n = 6) => `<div class="strip">${'<span class="skel"></span>'.re
 function renderPills() { $('pills').innerHTML = CATS.map(([k, n]) => `<button data-cat="${k}" aria-pressed="${S.cat === k}">${n}</button>`).join(''); }
 function renderUser() { const u = S.user; $('uname').textContent = u ? u.name : 'Guest'; $('umail').textContent = u ? u.email : 'Sign in to sync'; $('ava').textContent = (u ? u.name : 'G')[0].toUpperCase(); }
 
+function renderWlSide() {
+  const xs = Object.values(S.wl).slice(-5).reverse(); xs.forEach((x) => keep(Object.assign({}, x)));
+  $('wlSide').innerHTML = xs.length ? xs.map((x) => `<button class="cw" data-open="${esc(x.key)}"><span class="th">${cv(x)}</span><span><b>${esc(x.t)}</b><small>${esc([x.g && x.g[0], x.y].filter(Boolean).join(' · ') || x.src)}</small></span><span class="pb">${I.play}</span></button>`).join('') : '<p class="empty">Press + on any title to save it here.</p>';
+}
 async function renderSide() {
+  renderWlSide();
   const list = Object.values(S.prog).filter((p) => p.item && p.p > 0.01 && p.p < 0.97).sort((a, b) => b.at - a.at).slice(0, 4);
   list.forEach((p) => keep(Object.assign({}, p.item)));
   $('cwCount').textContent = list.length ? list.length + ' in progress' : '';
@@ -427,7 +432,9 @@ function renderView() {
   if (v === 'watchlist') {
     renderToken++;
     const xs = Object.values(S.wl); xs.forEach((x) => keep(Object.assign({}, x)));
-    m.innerHTML = `<section><div class="rh"><h2>Your watchlist<small>${xs.length} saved</small></h2></div>${xs.length ? `<div class="gridc">${xs.map(card).join('')}</div>` : '<p class="empty">Press + on any title to save it here.</p>'}</section>`;
+    const hist = Object.values(S.prog).filter((p) => p.item).sort((a, b) => b.at - a.at).slice(0, 40); hist.forEach((p) => keep(Object.assign({}, p.item)));
+    m.innerHTML = `<section><div class="rh"><h2>Your watchlist<small>${xs.length} saved</small></h2></div>${xs.length ? `<div class="gridc">${xs.map(card).join('')}</div>` : '<p class="empty">Press + on any title to save it here.</p>'}</section>
+    <section class="row"><div class="rh"><h2>Watch history<small>${hist.length} titles</small></h2>${hist.length ? '<button class="see" id="clrHist">Clear history</button>' : ''}</div>${hist.length ? `<div class="gridc">${hist.map((p) => card(p.item)).join('')}</div>` : '<p class="empty">Titles you play show up here.</p>'}</section>`;
     return;
   }
   if (v === 'downloads') { renderToken++; renderDownloads(); return; }
@@ -452,7 +459,10 @@ function renderSettings() {
   <p class="empty" style="margin-top:-6px">Posters, trailers and where to watch. Get one at <a href="https://www.themoviedb.org/settings/api" style="color:var(--amber)">themoviedb.org/settings/api</a>.</p>
   <label class="fld">YouTube Data API key<input id="kYt" value="${esc(S.keys.yt)}" autocomplete="off" spellcheck="false"></label>
   <p class="empty" style="margin-top:-6px">Official lecture and documentary channels. Create one in <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" style="color:var(--amber)">Google Cloud Console</a>.</p>
-  <button class="btn w" type="submit">Save keys</button></form></div>
+  <button class="btn w" type="submit">Save keys</button>
+  <h3 style="margin-top:24px">Use on another device</h3><p class="empty" style="margin-top:0">Copy a code with your keys, accounts, watchlist and history, then paste it into Lumen on your iPad or another computer.</p>
+  <label class="fld"><span class="sr">Settings code</span><input id="ioCode" placeholder="Paste a settings code here" autocomplete="off" spellcheck="false"></label>
+  <div class="acts"><button class="btn" type="button" id="cpCode">Copy my settings code</button><button class="btn" type="button" id="inCode">Import code</button></div></form></div>
   ${L.checkUpdate ? `<div class="msg" style="margin-top:18px;border-style:solid"><span>App updates · you have Lumen <b id="appVer">…</b>. Lumen checks for new versions when it opens.</span><button class="btn" id="updCheck" data-upd="check">Check for updates</button></div>` : ''}
   <p class="empty">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability data by JustWatch via TMDB.</p></section>`;
   if (L.appVersion) L.appVersion().then((v) => { if ($('appVer')) $('appVer').textContent = v; });
@@ -560,7 +570,7 @@ async function playTrailer(key) {
 }
 function saveProg(x, p, t, name) {
   S.prog[x.key] = { p, t, ep: curEp, epName: name, at: Date.now(), item: snap(x) };
-  const ks = Object.keys(S.prog); if (ks.length > 60) ks.sort((a, b) => S.prog[a].at - S.prog[b].at).slice(0, ks.length - 60).forEach((k) => delete S.prog[k]);
+  const ks = Object.keys(S.prog); if (ks.length > 200) ks.sort((a, b) => S.prog[a].at - S.prog[b].at).slice(0, ks.length - 200).forEach((k) => delete S.prog[k]);
   store.set('prog', S.prog);
 }
 function closePlayer() {
@@ -738,7 +748,7 @@ document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.ta
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-ext]');
   if (a) { e.preventDefault(); L.openExternal(a.href); return; }
-  const t = e.target.closest('[data-svc],[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
+  const t = e.target.closest('#clrHist,#cpCode,#inCode,[data-svc],[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
   if (!t) { $('spdMenu').classList.remove('on'); if (e.target.classList.contains('sheet')) closeSheets(); return; }
   const d = t.dataset;
   if (d.svc) { openSvc(d.svc); return; }
@@ -753,6 +763,7 @@ document.addEventListener('click', (e) => {
     if (S.wl[x.key]) { delete S.wl[x.key]; toast('Removed from your watchlist'); } else { S.wl[x.key] = snap(x); toast('Added to your watchlist'); }
     store.set('wl', S.wl);
     if ($('detail').classList.contains('on')) { const b = $('dActs').querySelector('[data-wl]'); if (b) b.innerHTML = S.wl[x.key] ? I.check + ' In watchlist' : I.plus + ' Watchlist'; }
+    renderWlSide();
     if (location.hash === '#watchlist') renderView(); else drawHero();
     return;
   }
@@ -762,6 +773,9 @@ document.addEventListener('click', (e) => {
   if (d.cat) { S.cat = d.cat; S.hero = 0; S.q = ''; $('q').value = ''; renderPills(); if (location.hash && location.hash !== '#home') location.hash = 'home'; else renderView(); window.scrollTo(0, 0); $('main').scrollTo(0, 0); return; }
   if (d.serv) { const i = S.serv.indexOf(d.serv); i < 0 ? S.serv.push(d.serv) : S.serv.splice(i, 1); store.set('serv2', S.serv); renderSettings(); return; }
   if (d.retry !== undefined) { renderView(); return; }
+  if (t.id === 'clrHist') { S.prog = {}; store.set('prog', S.prog); renderSide(); renderView(); toast('Watch history cleared'); return; }
+  if (t.id === 'cpCode') { const code = btoa(unescape(encodeURIComponent(JSON.stringify({ v: 1, keys: S.keys, serv: S.serv, region: S.region, wl: S.wl, prog: S.prog, user: S.user })))); (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).then(() => toast('Settings code copied. Paste it in Lumen on your other device.')).catch(() => { $('ioCode').value = code; $('ioCode').select(); toast('Copy the code from the box.'); }); return; }
+  if (t.id === 'inCode') { try { const d = JSON.parse(decodeURIComponent(escape(atob($('ioCode').value.trim())))); ['keys', 'serv', 'region', 'wl', 'prog', 'user'].forEach((k) => { if (d[k] !== undefined) { S[k] = d[k]; store.set(k === 'serv' ? 'serv2' : k, d[k]); } }); GENRES = null; renderUser(); renderSide(); renderSettings(); toast('Settings, watchlist and history imported.'); } catch { toast('That code didn’t work. Copy it again.'); } return; }
   if (t.id === 'clr') { S.q = ''; $('q').value = ''; renderView(); return; }
   if (t.id === 'openSign' || (t.id === 'userBtn' && !S.user)) { openSign(); return; }
   if (t.id === 'userBtn') { location.hash = 'profile'; return; }
