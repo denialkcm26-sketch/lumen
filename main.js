@@ -199,7 +199,9 @@ function openService(url) {
 /* ---------- streaming services inside the Lumen window ----------
    Netflix, HBO Max, Disney+ and the others load in a view inside Lumen's own window, under Lumen's top bar.
    You sign in on the service's own page; Lumen never sees the password. */
-let svcView = null, svcBounds = null, svcFull = false;
+let svcView = null, svcBounds = null, svcFull = false, svcTheater = false;
+// Player pages of the services: when one opens, the film fills the whole Lumen window
+const PLAYER_URL = /netflix\.com\/watch\/|hbomax\.com\/video\/|max\.com\/video\/|primevideo\.com\/.*(play|watch)|amazon\.[a-z.]+\/gp\/video\/.*(play|watch)|disneyplus\.com\/(play|video)\/|tv\.apple\.com\/.*(play|episode)|pluto\.tv\/.*\/(live-tv|on-demand\/movies\/[^/]+\/details\/?$)|tubitv\.com\/movies\/|watch\.plex\.tv\/.*\/watch|youtube\.com\/watch|skyshowtime\.com\/watch\//i;
 const svcPartition = (url) => (/(^|\.)(youtube|google)\.com$/.test(new URL(url).hostname) ? undefined : 'persist:services');
 function svcSend(extra = {}) {
   if (!win || win.isDestroyed() || !svcView) return;
@@ -208,13 +210,13 @@ function svcSend(extra = {}) {
 }
 function svcFit() {
   if (!svcView || !win) return;
-  if (svcFull) { const [w, h] = win.getContentSize(); svcView.setBounds({ x: 0, y: 0, width: w, height: h }); }
+  if (svcFull || svcTheater) { const [w, h] = win.getContentSize(); svcView.setBounds({ x: 0, y: 0, width: w, height: h }); }
   else if (svcBounds) svcView.setBounds(svcBounds);
 }
 function svcClose() {
   if (!svcView) return;
   if (svcFull && win.isFullScreen()) win.setFullScreen(false);
-  svcFull = false;
+  svcFull = false; svcTheater = false;
   try { win.contentView.removeChildView(svcView); } catch {}
   svcView.webContents.close();
   svcView = null;
@@ -233,6 +235,13 @@ function svcOpen(url, bounds) {
     wc.setUserAgent(wc.getUserAgent().replace(/\s(Electron|Lumen)\/\S+/gi, ''));
     wc.setWindowOpenHandler(({ url: u }) => { if (isHttps(u)) wc.loadURL(u); return { action: 'deny' }; });
     ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach((ev) => wc.on(ev, () => svcSend()));
+    const theater = (_e, u) => { const t = PLAYER_URL.test(u); if (t !== svcTheater) { svcTheater = t; svcFit(); svcSend({ theater: t }); } };
+    wc.on('did-navigate', theater); wc.on('did-navigate-in-page', theater);
+    // Esc leaves the film (back to the service page), and from there closes back to Lumen
+    wc.on('before-input-event', (e, i) => {
+      if (i.type !== 'keyDown' || i.key !== 'Escape' || svcFull) return;
+      if (svcTheater) { svcTheater = false; svcFit(); svcSend({ theater: false }); } else svcClose();
+    });
     wc.on('enter-html-full-screen', () => { svcFull = true; win.setFullScreen(true); svcFit(); svcSend({ full: true }); });
     wc.on('leave-html-full-screen', () => { svcFull = false; win.setFullScreen(false); svcFit(); svcSend({ full: false }); });
     wc.on('context-menu', () => Menu.buildFromTemplate([

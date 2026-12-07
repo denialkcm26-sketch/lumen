@@ -61,7 +61,7 @@ const S = {
 };
 const ITEMS = new Map(); // key -> item
 const keep = (x) => { ITEMS.set(x.key, x); return x; };
-const snap = (x) => ({ key: x.key, t: x.t, y: x.y, k: x.k, src: x.src, lic: x.lic, cover: x.cover, back: x.back, d: short(x.d || '', 300), g: x.g, play: x.play, out: x.out, tm: x.tm, ia: x.ia });
+const snap = (x) => ({ svc: x.svc, tmType: x.tmType, key: x.key, t: x.t, y: x.y, k: x.k, src: x.src, lic: x.lic, cover: x.cover, back: x.back, d: short(x.d || '', 300), g: x.g, play: x.play, out: x.out, tm: x.tm, ia: x.ia });
 
 /* ---------- sources ---------- */
 const IA = 'https://archive.org';
@@ -247,8 +247,15 @@ async function radioTop(n = 20) {
 const kindName = { movie: 'Films', tv: 'Series', doc: 'Documentaries', learn: 'Learn', listen: 'Listen', block: 'Blockbusters' };
 const CATS = [['all', 'All'], ['movie', 'Movies'], ['tv', 'TV shows'], ['doc', 'Documentaries'], ['youtube', 'YouTube'], ['block', 'Blockbusters'], ['learn', 'Learn'], ['listen', 'Listen']];
 const ph = (x) => `<span class="ph" style="background:linear-gradient(160deg,hsl(${hue(x.key)} 35% 26%),hsl(${(hue(x.key) + 40) % 360} 40% 10%))">${esc(short(x.t, 40))}</span>`;
+// Where a title opens on a service: its search page for the title (the service's own page for it, when known)
+const svcUrl = (x, name) => { const v = SERVICES.find((s2) => s2.n === name); return v ? (v.search ? v.search + encodeURIComponent(x.t) : v.home) : ''; };
+function watchDirect(x) {
+  const u = svcUrl(x, x.svc); if (!u) return false;
+  addHistory(x); openSvc(u, x.t + ' · ' + x.svc); return true;
+}
+function addHistory(x) { if (!S.prog[x.key]) { S.prog[x.key] = { p: 0.02, t: 0, ep: 0, epName: x.svc ? 'On ' + x.svc : '', at: Date.now(), item: snap(x) }; } else S.prog[x.key].at = Date.now(); store.set('prog', S.prog); renderSide(); }
 const cv = (x) => ph(x) + (x.cover ? `<img class="cv" src="${esc(x.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
-const card = (x) => `<button class="card" data-open="${esc(x.key)}" aria-label="${esc(x.t)}">${cv(x)}${x.out ? '<span class="out">Opens in your service</span>' : `<span class="src">${esc(x.src.split(' · ')[0])}</span>`}<span class="cl"><small>${esc([x.g && x.g[0], x.y].filter(Boolean).join(' · '))}</small><b>${esc(short(x.t, 48))}</b></span><span class="play">${I.play}</span></button>`;
+const card = (x) => `<button class="card" data-open="${esc(x.key)}" aria-label="${esc(x.t)}">${cv(x)}${x.svc ? `<span class="out">${esc(x.svc)}</span>` : x.out ? '<span class="out">Opens in your service</span>' : `<span class="src">${esc(x.src.split(' · ')[0])}</span>`}<span class="cl"><small>${esc([x.g && x.g[0], x.y].filter(Boolean).join(' · '))}</small><b>${esc(short(x.t, 48))}</b></span><span class="play">${I.play}</span></button>`;
 const skelRow = (n = 6) => `<div class="strip">${'<span class="skel"></span>'.repeat(n)}</div>`;
 
 function renderPills() { $('pills').innerHTML = CATS.map(([k, n]) => `<button data-cat="${k}" aria-pressed="${S.cat === k}">${n}</button>`).join(''); }
@@ -327,7 +334,7 @@ async function freeOn(name, type) {
   const v = SERVICES.find((x) => x.n === name);
   const ids = (await PROV[k]).filter((p) => v.m.some((m) => p.provider_name === m || p.provider_name.startsWith(m + ' '))).map((p) => p.provider_id);
   if (!ids.length) throw new Error(name + ' isn’t available in your country. Pick another country in Settings to compare');
-  return tmList('/discover/' + type, `&watch_region=${S.region}&with_watch_providers=${ids.join('%7C')}&with_watch_monetization_types=free%7Cads%7Cflatrate&sort_by=popularity.desc`, type);
+  return (await tmList('/discover/' + type, `&watch_region=${S.region}&with_watch_providers=${ids.join('%7C')}&with_watch_monetization_types=free%7Cads%7Cflatrate&sort_by=popularity.desc`, type)).map((x) => { x.svc = name; return x; });
 }
 // One row per subscription you added (Netflix, HBO Max...): what's on it in your country, newest and most popular first
 const rowOnMine = (name, type, o = {}) => tmdbRowL(`${type === 'tv' ? 'Series' : 'Films'} on ${name}`, 'Your account · plays inside Lumen', () => freeOn(name, type), o);
@@ -723,12 +730,12 @@ document.addEventListener('click', (e) => {
 
 /* ---------- streaming services inside Lumen (desktop app) ---------- */
 const svcRect = () => { const r = $('svHost').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
-function openSvc(url) {
+function openSvc(url, label) {
   if (!L.svcOpen) { L.openService(url); return; }
   closeSheets(); V.pause(); A.pause();
   $('svc').classList.add('on', 'loading');
   try { $('svUrl').textContent = new URL(url).hostname.replace(/^www\./, ''); } catch {}
-  $('svTitle').textContent = 'Loading…';
+  $('svTitle').textContent = label || 'Loading…';
   requestAnimationFrame(() => L.svcOpen(url, svcRect()));
 }
 if (L.onSvc) {
@@ -736,6 +743,7 @@ if (L.onSvc) {
     if (d.closed) { $('svc').classList.remove('on', 'loading', 'full'); return; }
     $('svc').classList.toggle('loading', !!d.loading);
     if ('full' in d) $('svc').classList.toggle('full', !!d.full);
+    if ('theater' in d) $('svc').classList.toggle('full', !!d.theater);
     if (d.title) $('svTitle').textContent = d.title;
     try { $('svUrl').textContent = new URL(d.url).hostname.replace(/^www\./, ''); } catch {}
     $('svBack').disabled = !d.canBack; $('svFwd').disabled = !d.canFwd;
@@ -755,12 +763,12 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest('#clrHist,#cpCode,#inCode,[data-svc],[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
   if (!t) { $('spdMenu').classList.remove('on'); if (e.target.classList.contains('sheet')) closeSheets(); return; }
   const d = t.dataset;
-  if (d.svc) { openSvc(d.svc); return; }
+  if (d.svc) { const x = $('detail').classList.contains('on') ? ITEMS.get(($('dActs').querySelector('[data-wl]') || {}).dataset?.wl) : null; if (x) addHistory(x); openSvc(d.svc, x ? x.t : ''); return; }
   if (d.toast !== undefined) { toast(d.toast); return; }
   if (d.close !== undefined) { closeSheets(); return; }
-  if (d.open) { openDetail(d.open); return; }
+  if (d.open) { const x = ITEMS.get(d.open); if (x && x.svc && !e.target.closest('.dlg') && !t.classList.contains('round') && L.svcOpen && watchDirect(x)) return; openDetail(d.open); return; }
   if (d.play) { openPlayer(d.play, d.ep); return; }
-  if (d.resume) { openPlayer(d.resume); return; }
+  if (d.resume) { const x = ITEMS.get(d.resume); if (x && x.svc && L.svcOpen && watchDirect(x)) return; openPlayer(d.resume); return; }
   if (d.trailer) { playTrailer(d.trailer); return; }
   if (d.wl) {
     const x = ITEMS.get(d.wl); if (!x) return;
