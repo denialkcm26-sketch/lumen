@@ -1,7 +1,7 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Stream free and legal films, series, documentaries, lectures, audiobooks and radio.",
   "main": "main.js",
   "scripts": {
