@@ -38,6 +38,7 @@ jobs:
         run: |
           npx electron-builder --mac --arm64 --publish never -c.directories.output=dist/apple-chip
           npx electron-builder --mac --x64 --publish never -c.directories.output=dist/intel
+          codesign -dv dist/apple-chip/mac-arm64/Lumen.app 2>&1 | grep -E "Signature|Identifier"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - if: runner.os != 'macOS'
