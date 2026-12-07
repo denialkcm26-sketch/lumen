@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k, d) { try { const v = localStorage.getItem('lumen.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('lumen.' + k, JSON.stringify(v)); } catch {} }
+  set(k, v) { try { localStorage.setItem('lumen.' + k, JSON.stringify(v)); } catch {} if (k !== 'ytc' && window.lumen && window.lumen.saveData) window.lumen.saveData(k, v); }
 };
 const L = window.lumen || { openService: (u) => window.open(u, '_blank'), openExternal: (u) => window.open(u, '_blank'), download: (u) => { window.open(u, '_blank'); return true; }, showFile() {}, onDownload() {} };
 const one = (v) => Array.isArray(v) ? v[0] : v;
@@ -44,7 +44,7 @@ const SERVICES = [
   { n: 'Plex', home: 'https://watch.plex.tv/', search: 'https://watch.plex.tv/search?q=', m: ['Plex'], free: 1 },
   { n: 'Fandango at Home', home: 'https://athome.fandango.com/', search: 'https://athome.fandango.com/content/browse/search?searchString=', m: ['Fandango At Home', 'Fandango at Home', 'Vudu'], free: 1 },
   { n: 'Rakuten TV', home: 'https://www.rakuten.tv/', search: '', m: ['Rakuten TV'], free: 1 },
-  { n: 'YouTube', home: 'https://www.youtube.com/feed/storefront', search: 'https://www.youtube.com/results?search_query=', m: ['YouTube'], free: 1 }
+  { n: 'YouTube', home: 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/', note: 'Sign in with YouTube Premium for no ads in Lumen', search: 'https://www.youtube.com/results?search_query=', m: ['YouTube'], free: 1 }
 ];
 const svcOf = (providerName) => SERVICES.find((v) => v.m.some((m) => providerName === m || providerName.startsWith(m + ' ')));
 const mySvc = (providerName) => { const v = svcOf(providerName); return !!v && S.serv.includes(v.n); };
@@ -444,7 +444,7 @@ function renderProfile() {
 }
 function renderSettings() {
   $('main').innerHTML = `<section class="box"><div class="rh"><h2>Settings</h2></div><div class="dcols" style="margin-top:0">
-  <div><h3>My accounts</h3><p class="empty" style="margin-top:0">Add the services you use. Sign in on each service’s own page inside Lumen; Lumen never sees your password.</p><ul class="lst">${SERVICES.map((v) => { const on = S.serv.includes(v.n); return `<li><span>${esc(v.n)}<br><small>${v.free ? 'Free' : 'Subscription'}${on ? ' · added' : ''}</small></span><span style="display:flex;gap:6px"><button class="btn${on ? '' : ' w'}" data-serv="${esc(v.n)}">${on ? I.check + ' Added' : I.plus + ' Add'}</button><button class="btn" data-svc="${esc(v.home)}">Sign in</button></span></li>`; }).join('')}</ul>
+  <div><h3>My accounts</h3><p class="empty" style="margin-top:0">Add the services you use. Sign in on each service’s own page inside Lumen; Lumen never sees your password.</p><ul class="lst">${SERVICES.map((v) => { const on = S.serv.includes(v.n); return `<li><span>${esc(v.n)}<br><small>${v.note ? esc(v.note) : v.free ? 'Free' : 'Subscription'}${on ? ' · added' : ''}</small></span><span style="display:flex;gap:6px"><button class="btn${on ? '' : ' w'}" data-serv="${esc(v.n)}">${on ? I.check + ' Added' : I.plus + ' Add'}</button><button class="btn" data-svc="${esc(v.home)}">Sign in</button></span></li>`; }).join('')}</ul>
   <h3 style="margin-top:22px">Country for availability</h3><label class="fld"><span class="sr">Country</span><select id="region">${REGIONS.map(([c, n]) => `<option value="${c}"${c === S.region ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
   <form class="keys" id="keyForm"><h3>Free API keys</h3><p class="empty" style="margin-top:0">Optional. Each adds a source; everything else works without them.</p>
   <label class="fld">TMDB key or read token<input id="kTmdb" value="${esc(S.keys.tmdb)}" autocomplete="off" spellcheck="false"></label>
@@ -764,5 +764,18 @@ document.addEventListener('keydown', (e) => {
 });
 window.addEventListener('hashchange', renderView);
 
-renderPills(); renderUser(); renderSide(); renderView();
+// Desktop app: settings, keys and progress are kept in a file by the app, so they survive restarts and updates
+async function boot() {
+  if (L.loadData) {
+    try {
+      const d = await L.loadData() || {};
+      for (const [k, v] of Object.entries(d)) { try { localStorage.setItem('lumen.' + k, JSON.stringify(v)); } catch {} }
+      // first run with the file: copy what this window already had into it
+      for (const k of ['user', 'wl', 'prog', 'serv2', 'region', 'keys', 'dl', 'ytch']) if (!(k in d)) { const v = store.get(k, undefined); if (v !== undefined) L.saveData(k, v); }
+      Object.assign(S, { user: store.get('user', null), wl: store.get('wl', {}), prog: store.get('prog', {}), serv: store.get('serv2', S.serv), region: store.get('region', 'BA'), keys: store.get('keys', { tmdb: '', yt: '' }), dl: store.get('dl', {}) });
+    } catch {}
+  }
+  renderPills(); renderUser(); renderSide(); renderView();
+}
+boot();
 }

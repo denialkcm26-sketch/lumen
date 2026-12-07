@@ -27,9 +27,29 @@ function startServer() {
         res.end(data);
       });
     });
-    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`));
+    // A fixed port keeps the page's address the same between launches; fall back to any free port
+    const done = () => resolve(`http://127.0.0.1:${server.address().port}`);
+    server.once('error', () => server.listen(0, '127.0.0.1', done));
+    server.listen(47321, '127.0.0.1', done);
   });
 }
+
+/* ---------- saved settings ----------
+   Keys, accounts, watchlist and progress live in a file in the app's data folder,
+   so they survive restarts and updates. */
+const DATA_FILE = () => path.join(app.getPath('userData'), 'lumen-data.json');
+let dataCache = null, saveTimer = null;
+function loadData() {
+  if (!dataCache) { try { dataCache = JSON.parse(fs.readFileSync(DATA_FILE(), 'utf8')); } catch { dataCache = {}; } }
+  return dataCache;
+}
+function saveData(key, value) {
+  const d = loadData();
+  if (value === null || value === undefined) delete d[key]; else d[key] = value;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { fs.writeFileSync(DATA_FILE(), JSON.stringify(d)); } catch (e) { console.warn('Could not save settings', e); } }, 300);
+}
+app.on('before-quit', () => { if (dataCache) { clearTimeout(saveTimer); try { fs.writeFileSync(DATA_FILE(), JSON.stringify(dataCache)); } catch {} } });
 
 function isHttps(u) { try { return new URL(u).protocol === 'https:'; } catch { return false; } }
 
@@ -152,7 +172,8 @@ function openService(url) {
   if (existing && !existing.isDestroyed()) { existing.loadURL(url); existing.show(); existing.focus(); return; }
   const w = new BrowserWindow({
     width: 1280, height: 800, minWidth: 480, minHeight: 360, backgroundColor: '#000', autoHideMenuBar: true, title: 'Lumen',
-    webPreferences: { partition: 'persist:services', contextIsolation: true, sandbox: true, nodeIntegration: false }
+    // YouTube signs in to Lumen's own session, so a YouTube Premium account also removes ads from videos played in Lumen
+    webPreferences: { partition: /(^|\.)(youtube|google)\.com$/.test(host) ? undefined : 'persist:services', contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   svcWindows.set(host, w);
   // Streaming sites check the browser: present Lumen's service windows as the Chrome they are built on
@@ -217,6 +238,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('app-version', () => app.getVersion());
+  ipcMain.handle('data-load', () => loadData());
+  ipcMain.on('data-save', (_e, key, value) => { if (typeof key === 'string' && key.length < 40) saveData(key, value); });
   ipcMain.handle('update-check', () => checkUpdate());
   ipcMain.handle('update-install', () => { installUpdate(); return true; });
   setInterval(autoCheck, 6 * 60 * 60 * 1000);
