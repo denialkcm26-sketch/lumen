@@ -121,6 +121,7 @@ const epName = (f, i) => plain(f.title) || f.name.replace(/\.[^.]+$/, '').replac
 
 /* YouTube official channels (needs a free YouTube Data API key) */
 const CHANNELS = [['MIT OpenCourseWare', 'UCEBb1b_L6zDS3xTUrIALZOw'], ['Khan Academy', 'UC4a-Gbdw7vOaccHmFo40b9g'], ['CrashCourse', 'UCX6b17PVsYBQ0ip5gyeme-Q'], ['NASA', 'UCLA_DiR1FfKNvjuUpBHmylQ']];
+const DOC_CHANNELS = [['DW Documentary', 'UCW39zufHfsuGgpLviKh297Q'], ['TED', 'UCAuUUnT6oDeKwE6v1NGQxug'], ['Kurzgesagt', 'UCsXVk37bltHxD1rDPwtNM8Q']];
 async function ytUploads(chId, max = 12) {
   const u = `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${max}&playlistId=UU${chId.slice(2)}&key=${encodeURIComponent(S.keys.yt)}`;
   const j = await getJSON(u);
@@ -219,6 +220,10 @@ function row(title, sub, loader, opts = {}) {
   return html;
 }
 const tmdbRow = (title, sub, path, params, opts = {}) => S.keys.tmdb ? row(title, sub, () => tmList(path, params), opts) : `<section class="row"><div class="rh"><h2>${esc(title)}</h2></div><div class="msg"><span>Add a free TMDB key in Settings to browse blockbusters with real posters, trailers and where each one streams in your country.</span><a class="btn" href="#preferences">Open settings</a></div></section>`;
+// Newer films that are free to watch legally (Tubi, Pluto TV, Plex, Roku Channel, free YouTube films and more), per country
+const freeNow = () => `&watch_region=${S.region}&with_watch_monetization_types=free%7Cads&sort_by=popularity.desc&primary_release_date.gte=2005-01-01&vote_count.gte=50`;
+const freeRow = (opts = {}) => tmdbRow('Newer films, free to watch', 'Free with ads on Tubi, Pluto TV, Plex and others in your country', '/discover/movie', freeNow(), opts);
+const docYtRow = (opts = {}) => S.keys.yt ? row('New documentaries', 'DW Documentary, TED and Kurzgesagt', async () => (await Promise.all(DOC_CHANNELS.map(([, c]) => ytUploads(c, 8).catch(() => [])))).flat().map((x) => { x.k = 'doc'; return x; }), opts) : '';
 const ytRow = (opts = {}) => S.keys.yt ? row('Lectures and explainers', 'Official YouTube channels', async () => (await Promise.all(CHANNELS.map(([, c]) => ytUploads(c, 6).catch(() => [])))).flat(), opts) : `<section class="row"><div class="rh"><h2>Lectures and explainers</h2></div><div class="msg"><span>Add a free YouTube key in Settings to add MIT OpenCourseWare, Khan Academy, CrashCourse and NASA videos.</span><a class="btn" href="#preferences">Open settings</a></div></section>`;
 
 function renderHome() {
@@ -239,13 +244,16 @@ function renderHome() {
   let h = c === 'block' && !S.keys.tmdb ? '' : '<div id="heroSlot">' + heroHTML() + '</div>';
   if (c === 'all') {
     h += row('You might like', 'Free full films', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: 1 });
+    h += freeRow({ more: 'movie' });
+    h += docYtRow();
     h += tmdbRow('Blockbusters this week', 'Opens in ' + (S.serv.join(', ') || 'your services'), '/trending/movie/week', '', { more: 'block' });
     h += row('Classic TV', 'Full episodes', () => iaSearch(Q.tv, 'tv', 18), { more: 'tv' });
     h += row('Documentaries', 'NASA, Prelinger and more', () => iaSearch(Q.docs, 'doc', 18), { more: 'doc' });
     h += ytRow();
     h += row('Audiobooks', 'LibriVox', () => iaSearch(Q.books, 'listen', 18), { more: 'listen' });
   } else if (c === 'movie') {
-    h += row('Most watched', 'Free full films', () => iaSearch(Q.movies, 'movie', 30), { hero: 1 });
+    h += freeRow({ hero: 1 });
+    h += row('Most watched classics', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 30), { hero: 1 });
     h += row('Sci-fi and horror', '', () => iaSearch(Q.scifi, 'movie', 24));
     h += row('Noir, crime and mystery', '', () => iaSearch(Q.noir, 'movie', 24));
     h += row('Comedy', '', () => iaSearch(Q.comedy, 'movie', 24));
@@ -254,7 +262,8 @@ function renderHome() {
   } else if (c === 'tv') {
     h += row('Classic TV', 'Most watched', () => iaSearch(Q.tv, 'tv', 48), { hero: 1, grid: 1 });
   } else if (c === 'doc') {
-    h += row('Documentaries', 'Most watched', () => iaSearch(Q.docs, 'doc', 48), { hero: 1, grid: 1 });
+    h += docYtRow({ hero: 1 });
+    h += row('Documentaries', 'Internet Archive', () => iaSearch(Q.docs, 'doc', 48), { hero: 1, grid: 1 });
   } else if (c === 'learn') {
     h += ytRow({ hero: 1 });
     h += row('Lectures', 'Internet Archive', () => iaSearch(Q.lectures, 'learn', 30), { hero: 1, grid: 1 });
