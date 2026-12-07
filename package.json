@@ -1,7 +1,7 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Stream free and legal films, series, documentaries, lectures, audiobooks and radio.",
   "main": "main.js",
   "scripts": {
@@ -29,7 +29,7 @@
         "zip"
       ],
       "category": "public.app-category.entertainment",
-      "identity": "-"
+      "identity": null
     },
     "win": {
       "target": "nsis"
@@ -41,6 +41,7 @@
     "linux": {
       "target": "AppImage",
       "category": "AudioVideo"
-    }
+    },
+    "afterPack": "build/afterPack.js"
   }
 }
