@@ -329,6 +329,9 @@ async function freeOn(name, type) {
   if (!ids.length) throw new Error(name + ' isn’t available in your country. Pick another country in Settings to compare');
   return tmList('/discover/' + type, `&watch_region=${S.region}&with_watch_providers=${ids.join('%7C')}&with_watch_monetization_types=free%7Cads%7Cflatrate&sort_by=popularity.desc`, type);
 }
+// One row per subscription you added (Netflix, HBO Max...): what's on it in your country, newest and most popular first
+const rowOnMine = (name, type, o = {}) => tmdbRowL(`${type === 'tv' ? 'Series' : 'Films'} on ${name}`, 'Your account · plays inside Lumen', () => freeOn(name, type), o);
+const myPaid = () => S.serv.filter((n) => { const v = SERVICES.find((x) => x.n === n); return v && !v.free; });
 const rowFreeOn = (name, type, o = {}) => tmdbRowL(`${type === 'tv' ? 'Series' : 'Films'} free on ${name}`, 'Opens in a ' + name + ' window inside Lumen', () => freeOn(name, type), o);
 async function newOnMine(type) {
   const ids = await myProviderIds(type);
@@ -367,6 +370,7 @@ function renderHome() {
     const tm = !!S.keys.tmdb;
     h += rowNewFilms({ more: 'block', hero: tm ? 1 : 0 });
     h += rowNewSeries({ more: 'tv' });
+    if (S.keys.tmdb) myPaid().forEach((n) => { h += rowOnMine(n, 'movie', { hideIfMissing: 1 }); h += rowOnMine(n, 'tv', { hideIfMissing: 1 }); });
     h += freeRow({ more: 'movie' });
     h += rowFreeSeries({ more: 'tv' });
     h += S.keys.yt ? row('Full films free on YouTube', 'FilmRise, Popcornflix, Paramount Movies and more · play in Lumen', ytFilms) : '';
