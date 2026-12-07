@@ -83,6 +83,23 @@ label.fld select{appearance:none;-webkit-appearance:none;padding-right:46px;curs
 .fld select option{background:#2a2420;color:#f6f2ee}
 .lst li button.btn,.lst li a.btn{flex:none;width:auto}
 </style>
+<style>
+.svc{position:fixed;inset:0;z-index:85;display:none;flex-direction:column;background:#0d0a09}
+.svc.on{display:flex}
+.svc.full .sbar{display:none}
+.sbar{flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px;background:rgba(30,26,24,.96);border-bottom:1px solid var(--edge)}
+.sbar button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center}
+.sbar button:hover{background:rgba(255,255,255,.1)}
+.sbar button:disabled{opacity:.35;cursor:default}
+.sbar .st{flex:1;min-width:0;padding:0 8px;font-size:14px}
+.sbar .st b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sbar .st small{display:block;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.sbar .btn{height:36px;font-size:13px}
+.shost{flex:1;min-height:0;position:relative;display:grid;place-items:center;color:var(--dim);font-size:14px}
+.sload{position:absolute;left:0;top:0;height:2px;width:30%;background:var(--amber);animation:sl 1.1s infinite linear;display:none}
+.svc.loading .sload{display:block}
+@keyframes sl{from{transform:translateX(-100%)}to{transform:translateX(400%)}}
+</style>
 </head>
 <body>
 
@@ -361,6 +378,17 @@ label.fld select{appearance:none;-webkit-appearance:none;padding-right:46px;curs
   <button class="pl" id="app" aria-label="Pause"></button>
   <button id="ax" aria-label="Close audio player"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <audio id="aud" preload="none"></audio>
+</div>
+<div class="svc" id="svc" role="dialog" aria-label="Streaming service">
+  <div class="sbar">
+    <button id="svBack" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="svFwd" aria-label="Forward"><svg class="i" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button id="svReload" aria-label="Reload"><svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></svg></button>
+    <div class="st"><b id="svTitle">Loading…</b><small id="svUrl"></small></div>
+    <button class="btn" id="svExt" style="width:auto;border-radius:18px;padding:0 14px">Open in browser</button>
+    <button id="svClose" aria-label="Back to Lumen"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="shost" id="svHost"><span class="sload"></span>Loading the service…</div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <div class="upd" id="upd" role="status" aria-live="polite"><div class="ut"><b id="updT"></b><small id="updS"></small></div><div id="updA" class="acts"></div><div class="bar"><u id="updBar"></u></div></div>

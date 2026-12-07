@@ -1,7 +1,7 @@
 // Lumen desktop app: main process.
 // Serves the interface from a private local web server (YouTube embeds refuse file:// pages),
 // opens outside links in the default browser, and saves downloads to ~/Downloads/Lumen.
-const { app, BrowserWindow, shell, ipcMain, session, Menu, components } = require('electron');
+const { app, BrowserWindow, WebContentsView, shell, ipcMain, session, Menu, components } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -196,6 +196,58 @@ function openService(url) {
   w.loadURL(url);
 }
 
+/* ---------- streaming services inside the Lumen window ----------
+   Netflix, HBO Max, Disney+ and the others load in a view inside Lumen's own window, under Lumen's top bar.
+   You sign in on the service's own page; Lumen never sees the password. */
+let svcView = null, svcBounds = null, svcFull = false;
+const svcPartition = (url) => (/(^|\.)(youtube|google)\.com$/.test(new URL(url).hostname) ? undefined : 'persist:services');
+function svcSend(extra = {}) {
+  if (!win || win.isDestroyed() || !svcView) return;
+  const wc = svcView.webContents;
+  win.webContents.send('svc', { url: wc.getURL(), title: wc.getTitle(), canBack: wc.navigationHistory.canGoBack(), canFwd: wc.navigationHistory.canGoForward(), loading: wc.isLoading(), ...extra });
+}
+function svcFit() {
+  if (!svcView || !win) return;
+  if (svcFull) { const [w, h] = win.getContentSize(); svcView.setBounds({ x: 0, y: 0, width: w, height: h }); }
+  else if (svcBounds) svcView.setBounds(svcBounds);
+}
+function svcClose() {
+  if (!svcView) return;
+  if (svcFull && win.isFullScreen()) win.setFullScreen(false);
+  svcFull = false;
+  try { win.contentView.removeChildView(svcView); } catch {}
+  svcView.webContents.close();
+  svcView = null;
+  win.webContents.send('svc', { closed: true });
+}
+function svcOpen(url, bounds) {
+  svcBounds = bounds || svcBounds;
+  const part = svcPartition(url);
+  if (svcView && svcView.partition !== part) svcClose();
+  if (!svcView) {
+    svcView = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    svcView.partition = part;
+    svcView.setBackgroundColor('#000000');
+    const wc = svcView.webContents;
+    // Streaming sites check the browser: present the view as the Chrome it is built on
+    wc.setUserAgent(wc.getUserAgent().replace(/\s(Electron|Lumen)\/\S+/gi, ''));
+    wc.setWindowOpenHandler(({ url: u }) => { if (isHttps(u)) wc.loadURL(u); return { action: 'deny' }; });
+    ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach((ev) => wc.on(ev, () => svcSend()));
+    wc.on('enter-html-full-screen', () => { svcFull = true; win.setFullScreen(true); svcFit(); svcSend({ full: true }); });
+    wc.on('leave-html-full-screen', () => { svcFull = false; win.setFullScreen(false); svcFit(); svcSend({ full: false }); });
+    wc.on('context-menu', () => Menu.buildFromTemplate([
+      { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: 'Reload', click: () => wc.reload() },
+      { type: 'separator' },
+      { label: 'Open in browser', click: () => shell.openExternal(wc.getURL()) }
+    ]).popup({ window: win }));
+    win.contentView.addChildView(svcView);
+  }
+  svcFit();
+  svcView.webContents.loadURL(url);
+}
+
 async function createWindow() {
   origin = origin || await startServer();
   win = new BrowserWindow({
@@ -228,6 +280,17 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('open-external', (_e, url) => { if (isHttps(url)) return shell.openExternal(url); });
   ipcMain.handle('open-service', (_e, url) => { if (isHttps(url)) openService(url); });
+  ipcMain.on('svc-open', (_e, url, b) => { if (isHttps(url)) svcOpen(url, b); });
+  ipcMain.on('svc-bounds', (_e, b) => { if (b && b.width > 0) { svcBounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }; svcFit(); } });
+  ipcMain.on('svc-nav', (_e, cmd) => {
+    if (!svcView) return;
+    const wc = svcView.webContents;
+    if (cmd === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+    else if (cmd === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+    else if (cmd === 'reload') wc.reload();
+    else if (cmd === 'external') shell.openExternal(wc.getURL());
+    else if (cmd === 'close') svcClose();
+  });
   ipcMain.handle('download', (_e, url) => {
     try { const u = new URL(url); if (u.protocol === 'https:' && DL_HOSTS.test(u.hostname)) { win.webContents.downloadURL(url); return true; } } catch {}
     return false;

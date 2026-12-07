@@ -37,6 +37,7 @@ const SERVICES = [
   { n: 'HBO Max', home: 'https://play.hbomax.com/', search: 'https://play.hbomax.com/search?q=', m: ['HBO Max', 'Max'] },
   { n: 'Prime Video', home: 'https://www.primevideo.com/', search: 'https://www.primevideo.com/search?phrase=', m: ['Amazon Prime Video', 'Prime Video'] },
   { n: 'Disney+', home: 'https://www.disneyplus.com/login', search: 'https://www.disneyplus.com/search?q=', m: ['Disney Plus', 'Disney+'] },
+  { n: 'National Geographic', home: 'https://www.disneyplus.com/search?q=National%20Geographic', search: 'https://www.disneyplus.com/search?q=', m: ['National Geographic'], note: 'Streams on Disney+' },
   { n: 'Apple TV', home: 'https://tv.apple.com/', search: 'https://tv.apple.com/search?term=', m: ['Apple TV'] },
   { n: 'SkyShowtime', home: 'https://www.skyshowtime.com/', search: '', m: ['SkyShowtime'] },
   { n: 'Pluto TV', home: 'https://pluto.tv/', search: '', m: ['Pluto TV'], free: 1 },
@@ -174,7 +175,7 @@ async function ytTrending(k = 'learn') {
 }
 // Official channels that post full-length films and documentaries (licensed by the rights holders)
 const FILM_CHANNELS = ['FilmRise Movies', 'Popcornflix', 'Paramount Movies', 'Movie Central', 'Timeless Classic Movies'];
-const DOCU_CHANNELS = ['DW Documentary', 'Free Documentary', 'Free Documentary - History', 'Real Stories', 'Timeline - World History Documentaries'];
+const DOCU_CHANNELS = ['National Geographic', 'DW Documentary', 'Free Documentary', 'Free Documentary - History', 'Real Stories', 'Timeline - World History Documentaries'];
 async function ytChannelId(name) {
   const ids = store.get('ytch', {});
   if (ids[name]) return ids[name];
@@ -705,6 +706,33 @@ document.addEventListener('click', (e) => {
   else if (b.dataset.upd === 'check') manualCheck();
 });
 
+
+/* ---------- streaming services inside Lumen (desktop app) ---------- */
+const svcRect = () => { const r = $('svHost').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
+function openSvc(url) {
+  if (!L.svcOpen) { L.openService(url); return; }
+  closeSheets(); V.pause(); A.pause();
+  $('svc').classList.add('on', 'loading');
+  try { $('svUrl').textContent = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+  $('svTitle').textContent = 'Loading…';
+  requestAnimationFrame(() => L.svcOpen(url, svcRect()));
+}
+if (L.onSvc) {
+  L.onSvc((d) => {
+    if (d.closed) { $('svc').classList.remove('on', 'loading', 'full'); return; }
+    $('svc').classList.toggle('loading', !!d.loading);
+    if ('full' in d) $('svc').classList.toggle('full', !!d.full);
+    if (d.title) $('svTitle').textContent = d.title;
+    try { $('svUrl').textContent = new URL(d.url).hostname.replace(/^www\./, ''); } catch {}
+    $('svBack').disabled = !d.canBack; $('svFwd').disabled = !d.canFwd;
+  });
+  const svcRO = new ResizeObserver(() => { if ($('svc').classList.contains('on')) L.svcBounds(svcRect()); });
+  svcRO.observe($('svHost'));
+  $('svBack').onclick = () => L.svcNav('back'); $('svFwd').onclick = () => L.svcNav('forward');
+  $('svReload').onclick = () => L.svcNav('reload'); $('svExt').onclick = () => L.svcNav('external');
+  $('svClose').onclick = () => L.svcNav('close');
+}
+
 /* ---------- events ---------- */
 document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('bad'); }, true);
 document.addEventListener('click', (e) => {
@@ -713,7 +741,7 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-svc],[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
   if (!t) { $('spdMenu').classList.remove('on'); if (e.target.classList.contains('sheet')) closeSheets(); return; }
   const d = t.dataset;
-  if (d.svc) { L.openService(d.svc); return; }
+  if (d.svc) { openSvc(d.svc); return; }
   if (d.toast !== undefined) { toast(d.toast); return; }
   if (d.close !== undefined) { closeSheets(); return; }
   if (d.open) { openDetail(d.open); return; }
