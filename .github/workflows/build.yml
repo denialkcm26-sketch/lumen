@@ -46,7 +46,7 @@ jobs:
         run: |
           if [ -z "$EVS_ACCOUNT_NAME" ]; then echo "No EVS secrets yet: building without VMP signing"; exit 0; fi
           python -m pip install --upgrade castlabs-evs
-          EVS_NO_ASK=1 python -m castlabs_evs.account reauth
+          EVS_NO_ASK=1 python -m castlabs_evs.account reauth || echo "::warning::castLabs EVS login failed (check EVS_ACCOUNT_NAME / EVS_PASSWD). Building without VMP signing."
       # Mac: build Apple-chip and Intel one after the other, so the two disk images don't clash
       - if: runner.os == 'macOS'
         run: |
