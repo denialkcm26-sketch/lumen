@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('lumen.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('lumen.' + k, JSON.stringify(v)); } catch {} }
 };
-const L = window.lumen || { openExternal: (u) => window.open(u, '_blank'), download: (u) => { window.open(u, '_blank'); return true; }, showFile() {}, onDownload() {} };
+const L = window.lumen || { openService: (u) => window.open(u, '_blank'), openExternal: (u) => window.open(u, '_blank'), download: (u) => { window.open(u, '_blank'); return true; }, showFile() {}, onDownload() {} };
 const one = (v) => Array.isArray(v) ? v[0] : v;
 const plain = (h) => { const d = new DOMParser().parseFromString(String(h || ''), 'text/html'); return (d.body.textContent || '').replace(/\s+/g, ' ').trim(); };
 const short = (s, n) => s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s;
@@ -31,13 +31,29 @@ const I = {
 
 /* ---------- state ---------- */
 const REGIONS = [['BA', 'Bosnia and Herzegovina'], ['HR', 'Croatia'], ['RS', 'Serbia'], ['DE', 'Germany'], ['AT', 'Austria'], ['GB', 'United Kingdom'], ['US', 'United States']];
-const SERV = ['Netflix', 'HBO Max', 'Amazon Prime Video', 'Apple TV', 'Disney Plus', 'SkyShowtime', 'YouTube'];
+// Streaming services: you sign in on the service's own page, inside a Lumen window. Lumen never sees your password.
+const SERVICES = [
+  { n: 'Netflix', home: 'https://www.netflix.com/login', search: 'https://www.netflix.com/search?q=', m: ['Netflix'] },
+  { n: 'HBO Max', home: 'https://play.hbomax.com/', search: 'https://play.hbomax.com/search?q=', m: ['HBO Max', 'Max'] },
+  { n: 'Prime Video', home: 'https://www.primevideo.com/', search: 'https://www.primevideo.com/search?phrase=', m: ['Amazon Prime Video', 'Prime Video'] },
+  { n: 'Disney+', home: 'https://www.disneyplus.com/login', search: 'https://www.disneyplus.com/search?q=', m: ['Disney Plus', 'Disney+'] },
+  { n: 'Apple TV', home: 'https://tv.apple.com/', search: 'https://tv.apple.com/search?term=', m: ['Apple TV'] },
+  { n: 'SkyShowtime', home: 'https://www.skyshowtime.com/', search: '', m: ['SkyShowtime'] },
+  { n: 'Pluto TV', home: 'https://pluto.tv/', search: '', m: ['Pluto TV'], free: 1 },
+  { n: 'Tubi', home: 'https://tubitv.com/', search: 'https://tubitv.com/search/', m: ['Tubi'], free: 1 },
+  { n: 'Plex', home: 'https://watch.plex.tv/', search: 'https://watch.plex.tv/search?q=', m: ['Plex'], free: 1 },
+  { n: 'Fandango at Home', home: 'https://athome.fandango.com/', search: 'https://athome.fandango.com/content/browse/search?searchString=', m: ['Fandango At Home', 'Fandango at Home', 'Vudu'], free: 1 },
+  { n: 'Rakuten TV', home: 'https://www.rakuten.tv/', search: '', m: ['Rakuten TV'], free: 1 },
+  { n: 'YouTube', home: 'https://www.youtube.com/feed/storefront', search: 'https://www.youtube.com/results?search_query=', m: ['YouTube'], free: 1 }
+];
+const svcOf = (providerName) => SERVICES.find((v) => v.m.some((m) => providerName === m || providerName.startsWith(m + ' ')));
+const mySvc = (providerName) => { const v = svcOf(providerName); return !!v && S.serv.includes(v.n); };
 const S = {
   cat: 'all', q: '', hero: 0, heroPool: [],
   user: store.get('user', null),
   wl: store.get('wl', {}),          // key -> item snapshot
   prog: store.get('prog', {}),      // key -> {p, t, ep, at, item}
-  serv: store.get('serv', ['Netflix', 'HBO Max']),
+  serv: store.get('serv2', ['Netflix', 'HBO Max', 'Pluto TV', 'YouTube']),
   region: store.get('region', 'BA'),
   keys: store.get('keys', { tmdb: '', yt: '' }),
   dl: store.get('dl', {})           // url -> {name, state, received, total, path}
@@ -133,16 +149,57 @@ async function ytUploads(chId, max = 12) {
   }));
 }
 
+const ytCache = (url) => { const c = store.get('ytc', {}); const e = c[url]; return e && Date.now() - e.at < 12 * 3600e3 ? e.v : null; };
+const ytPut = (url, v) => { const c = store.get('ytc', {}); c[url] = { at: Date.now(), v }; const ks = Object.keys(c); if (ks.length > 40) ks.sort((a, b) => c[a].at - c[b].at).slice(0, ks.length - 40).forEach((k) => delete c[k]); store.set('ytc', c); };
+const ytItem = (id, s, k = 'learn') => keep({
+  key: 'yt:' + id, k, t: plain(s.title), y: (s.publishedAt || '').slice(0, 4), d: plain(s.description || ''),
+  g: [s.channelTitle], src: 'YouTube · ' + s.channelTitle, lic: 'YouTube', cover: ((s.thumbnails || {}).high || (s.thumbnails || {}).medium || {}).url || '', wideCover: 1,
+  play: { type: 'yt', id }
+});
+async function ytGet(url) {
+  const hit = ytCache(url); if (hit) return hit;
+  const j = await getJSON(url + '&key=' + encodeURIComponent(S.keys.yt));
+  ytPut(url, j); return j;
+}
+// Long, embeddable videos from the last two years
+async function ytSearch(q, k = 'doc', { max = 16, recent = true, long = true } = {}) {
+  const after = new Date(Date.now() - 730 * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z';
+  const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&safeSearch=moderate&relevanceLanguage=en&maxResults=${max}&q=${encodeURIComponent(q)}${long ? '&videoDuration=long' : ''}${recent ? '&publishedAfter=' + after : ''}`;
+  const j = await ytGet(url);
+  return (j.items || []).filter((i) => i.id && i.id.videoId).map((i) => ytItem(i.id.videoId, i.snippet, k));
+}
+async function ytTrending(k = 'learn') {
+  const j = await ytGet(`https://www.googleapis.com/youtube/v3/videos?part=snippet&chart=mostPopular&maxResults=24&regionCode=${S.region}`);
+  return (j.items || []).map((i) => ytItem(i.id, i.snippet, k));
+}
+const DOC_TOPICS = [
+  ['Space', 'Planets, black holes and missions', 'space universe full documentary'],
+  ['World War II', 'Battles, leaders and the home front', 'world war 2 full documentary'],
+  ['Mythology', 'Gods, heroes and legends', 'mythology documentary gods legends'],
+  ['History', 'Ancient worlds to modern times', 'history full documentary ancient civilizations'],
+  ['History of art', 'Painters, movements and masterpieces', 'art history documentary painters']
+];
+
 /* TMDB: blockbusters, posters, trailers and where to watch (needs a free TMDB key) */
 const TMDB = 'https://api.themoviedb.org/3';
 const tmOpt = () => S.keys.tmdb.startsWith('eyJ') ? { headers: { Authorization: 'Bearer ' + S.keys.tmdb } } : undefined;
 const tmUrl = (p, params = '') => `${TMDB}${p}?language=en-US${params}${S.keys.tmdb.startsWith('eyJ') ? '' : '&api_key=' + encodeURIComponent(S.keys.tmdb)}`;
 let GENRES = null;
-async function tmGenres() { if (!GENRES) { const j = await getJSON(tmUrl('/genre/movie/list'), tmOpt()); GENRES = Object.fromEntries(j.genres.map((g) => [g.id, g.name])); } return GENRES; }
-async function tmList(path, params = '') {
+async function tmGenres() {
+  if (!GENRES) { const [a, b] = await Promise.all([getJSON(tmUrl('/genre/movie/list'), tmOpt()), getJSON(tmUrl('/genre/tv/list'), tmOpt())]); GENRES = Object.fromEntries([...a.genres, ...b.genres].map((g) => [g.id, g.name])); }
+  return GENRES;
+}
+const PROV = {};
+async function myProviderIds(type) {
+  const k = type + S.region;
+  if (!PROV[k]) PROV[k] = getJSON(tmUrl(`/watch/providers/${type}`, '&watch_region=' + S.region), tmOpt()).then((j) => j.results || []);
+  const list = await PROV[k];
+  return list.filter((p) => mySvc(p.provider_name)).map((p) => p.provider_id);
+}
+async function tmList(path, params = '', type = path.includes('/tv') ? 'tv' : 'movie') {
   const [j, G] = await Promise.all([getJSON(tmUrl(path, params), tmOpt()), tmGenres()]);
   return j.results.filter((m) => m.poster_path).map((m) => keep({
-    key: 'tmdb:' + m.id, tm: m.id, k: 'block', t: m.title, y: (m.release_date || '').slice(0, 4), d: m.overview || '',
+    key: 'tmdb:' + type + ':' + m.id, tm: m.id, tmType: type, k: type === 'tv' ? 'tv' : 'block', t: m.title || m.name, y: (m.release_date || m.first_air_date || '').slice(0, 4), d: m.overview || '',
     g: (m.genre_ids || []).map((g) => G[g]).filter(Boolean).slice(0, 2), src: 'TMDB', lic: 'Opens in your service', out: 1,
     cover: 'https://image.tmdb.org/t/p/w342' + m.poster_path, back: m.backdrop_path ? 'https://image.tmdb.org/t/p/w1280' + m.backdrop_path : '',
     play: { type: 'trailer' }
@@ -160,8 +217,8 @@ async function radioTop(n = 20) {
 }
 
 /* ---------- rendering ---------- */
-const kindName = { movie: 'Films', tv: 'TV', doc: 'Documentaries', learn: 'Learn', listen: 'Listen', block: 'Blockbusters' };
-const CATS = [['all', 'All'], ['movie', 'Movies'], ['tv', 'TV shows'], ['doc', 'Documentaries'], ['learn', 'Learn'], ['listen', 'Listen'], ['block', 'Blockbusters']];
+const kindName = { movie: 'Films', tv: 'Series', doc: 'Documentaries', learn: 'Learn', listen: 'Listen', block: 'Blockbusters' };
+const CATS = [['all', 'All'], ['movie', 'Movies'], ['tv', 'TV shows'], ['doc', 'Documentaries'], ['youtube', 'YouTube'], ['block', 'Blockbusters'], ['learn', 'Learn'], ['listen', 'Listen']];
 const ph = (x) => `<span class="ph" style="background:linear-gradient(160deg,hsl(${hue(x.key)} 35% 26%),hsl(${(hue(x.key) + 40) % 360} 40% 10%))">${esc(short(x.t, 40))}</span>`;
 const cv = (x) => ph(x) + (x.cover ? `<img class="cv" src="${esc(x.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
 const card = (x) => `<button class="card" data-open="${esc(x.key)}" aria-label="${esc(x.t)}">${cv(x)}${x.out ? '<span class="out">Opens in your service</span>' : `<span class="src">${esc(x.src.split(' · ')[0])}</span>`}<span class="cl"><small>${esc([x.g && x.g[0], x.y].filter(Boolean).join(' · '))}</small><b>${esc(short(x.t, 48))}</b></span><span class="play">${I.play}</span></button>`;
@@ -213,7 +270,7 @@ function row(title, sub, loader, opts = {}) {
     } catch (e) {
       if (tok !== renderToken || !$(id)) return;
       if (opts.hero && !S.heroPool.length && $('heroSlot')) $('heroSlot').innerHTML = '';
-      const need = opts.needs ? `<span>${esc(opts.needs)}</span><a class="btn" href="#preferences">Open settings</a>` : `<span>Couldn’t load this row (${esc(e.message)}). Check your connection.</span><button class="btn" data-retry>Retry</button>`;
+      const need = e.message === 'nosvc' ? '<span>Choose your streaming services in Settings to see what’s new on them.</span><a class="btn" href="#preferences">Open settings</a>' : opts.needs ? `<span>${esc(opts.needs)}</span><a class="btn" href="#preferences">Open settings</a>` : (/isn’t available/.test(e.message) ? `<span>${esc(e.message)}.</span><a class="btn" href="#preferences">Settings</a>` : `<span>Couldn’t load this row (${esc(e.message)}). Check your connection.</span><button class="btn" data-retry>Retry</button>`);
       $(id).querySelector('.strip,.gridc').outerHTML = `<div class="msg">${need}</div>`;
     }
   });
@@ -226,26 +283,63 @@ const freeRow = (opts = {}) => tmdbRow('Newer films, free to watch', 'Free with 
 const docYtRow = (opts = {}) => S.keys.yt ? row('New documentaries', 'DW Documentary, TED and Kurzgesagt', async () => (await Promise.all(DOC_CHANNELS.map(([, c]) => ytUploads(c, 8).catch(() => [])))).flat().map((x) => { x.k = 'doc'; return x; }), opts) : '';
 const ytRow = (opts = {}) => S.keys.yt ? row('Lectures and explainers', 'Official YouTube channels', async () => (await Promise.all(CHANNELS.map(([, c]) => ytUploads(c, 6).catch(() => [])))).flat(), opts) : `<section class="row"><div class="rh"><h2>Lectures and explainers</h2></div><div class="msg"><span>Add a free YouTube key in Settings to add MIT OpenCourseWare, Khan Academy, CrashCourse and NASA videos.</span><a class="btn" href="#preferences">Open settings</a></div></section>`;
 
+const dayStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => dayStr(new Date(Date.now() - n * 864e5));
+const tmdbMsg = (title) => `<section class="row"><div class="rh"><h2>${esc(title)}</h2></div><div class="msg"><span>Add a free TMDB key in Settings to see new films and series with real posters, trailers and where each one streams.</span><a class="btn" href="#preferences">Open settings</a></div></section>`;
+const tmdbRowL = (title, sub, loader, opts = {}) => S.keys.tmdb ? row(title, sub, loader, opts) : tmdbMsg(title);
+// Titles free on one named service (Plex, Pluto TV, Tubi...) in your country
+async function freeOn(name, type) {
+  const k = type + S.region;
+  if (!PROV[k]) PROV[k] = getJSON(tmUrl(`/watch/providers/${type}`, '&watch_region=' + S.region), tmOpt()).then((j) => j.results || []);
+  const v = SERVICES.find((x) => x.n === name);
+  const ids = (await PROV[k]).filter((p) => v.m.some((m) => p.provider_name === m || p.provider_name.startsWith(m + ' '))).map((p) => p.provider_id);
+  if (!ids.length) throw new Error(name + ' isn’t available in your country. Pick another country in Settings to compare');
+  return tmList('/discover/' + type, `&watch_region=${S.region}&with_watch_providers=${ids.join('%7C')}&with_watch_monetization_types=free%7Cads%7Cflatrate&sort_by=popularity.desc`, type);
+}
+const rowFreeOn = (name, type, o = {}) => tmdbRowL(`${type === 'tv' ? 'Series' : 'Films'} free on ${name}`, 'Opens in a ' + name + ' window inside Lumen', () => freeOn(name, type), o);
+async function newOnMine(type) {
+  const ids = await myProviderIds(type);
+  if (!ids.length) throw new Error('nosvc');
+  const dk = type === 'tv' ? 'first_air_date' : 'primary_release_date';
+  return tmList('/discover/' + type, `&watch_region=${S.region}&with_watch_providers=${ids.join('%7C')}&with_watch_monetization_types=flatrate%7Cfree%7Cads&sort_by=${dk}.desc&${dk}.lte=${dayStr(new Date())}&${dk}.gte=${daysAgo(730)}&vote_count.gte=${type === 'tv' ? 10 : 25}`, type);
+}
+const freeTv = () => tmList('/discover/tv', `&watch_region=${S.region}&with_watch_monetization_types=free%7Cads&sort_by=popularity.desc&first_air_date.gte=2005-01-01&vote_count.gte=30`, 'tv');
+const mineName = () => S.serv.filter((n) => !SERVICES.find((v) => v.n === n)?.free).slice(0, 3).join(', ') || 'your services';
+const rowNewFilms = (o = {}) => tmdbRowL('New films on your services', 'Out in the last two years on ' + mineName() + ' and free services', () => newOnMine('movie'), o);
+const rowNewSeries = (o = {}) => tmdbRowL('New series on your services', 'Fresh seasons on ' + mineName() + ' and free services', () => newOnMine('tv'), o);
+const rowFreeSeries = (o = {}) => tmdbRowL('Series free to watch', 'Free with ads in your country', freeTv, o);
+const ytMsg = (title) => `<section class="row"><div class="rh"><h2>${esc(title)}</h2></div><div class="msg"><span>Add a free YouTube key in Settings to see new full-length documentaries about space, World War II, mythology, history and art.</span><a class="btn" href="#preferences">Open settings</a></div></section>`;
+const topicRows = (o = {}) => S.keys.yt ? DOC_TOPICS.map(([t, sub, q], i) => row(t, sub + ' · new documentaries', () => ytSearch(q, 'doc'), i === 0 ? o : {})).join('') : ytMsg('New documentaries');
+
 function renderHome() {
   renderToken++;
   const m = $('main');
   if (S.q) {
     const q = S.q.replace(/[^\p{L}\p{N}\s'-]/gu, ' ').trim();
     if (!q) { S.q = ''; return renderHome(); }
+    if (S.cat === 'youtube' && S.keys.yt) { m.innerHTML = `<div class="rh"><h2>YouTube results for “${esc(S.q)}”</h2><button class="see" id="clr">Clear</button></div>` + row('Videos', '', () => ytSearch(q, 'learn', { max: 40, recent: false, long: false }), { grid: 1 }); return; }
     let h = `<div class="rh"><h2>Results for “${esc(S.q)}”</h2><button class="see" id="clr">Clear</button></div>`;
     h += row('Films and TV', 'Internet Archive', () => iaSearch(`(${q}) AND mediatype:movies AND ${LEGAL}`, 'movie', 30), { grid: 1 });
     h += row('Audiobooks', 'LibriVox', () => iaSearch(`(${q}) AND ${Q.books}`, 'listen', 12));
-    if (S.keys.tmdb) h += row('Blockbusters', 'Opens in your services', () => tmList('/search/movie', '&query=' + encodeURIComponent(q)));
+    if (S.keys.tmdb) h += row('Films', 'Blockbusters and new releases', () => tmList('/search/movie', '&query=' + encodeURIComponent(q), 'movie'));
+    if (S.keys.tmdb) h += row('Series', '', () => tmList('/search/tv', '&query=' + encodeURIComponent(q), 'tv'));
+    if (S.keys.yt) h += row('YouTube', 'Full videos, play in Lumen', () => ytSearch(q, 'learn', { max: 24, recent: false, long: false }));
     m.innerHTML = h;
     return;
   }
   S.heroPool = [];
   const c = S.cat;
-  let h = c === 'block' && !S.keys.tmdb ? '' : '<div id="heroSlot">' + heroHTML() + '</div>';
+  let h = (c === 'block' && !S.keys.tmdb) || (c === 'youtube' && !S.keys.yt) ? '' : '<div id="heroSlot">' + heroHTML() + '</div>';
   if (c === 'all') {
-    h += row('You might like', 'Free full films', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: 1 });
+    const tm = !!S.keys.tmdb;
+    h += rowNewFilms({ more: 'block', hero: tm ? 1 : 0 });
+    h += rowNewSeries({ more: 'tv' });
     h += freeRow({ more: 'movie' });
-    h += docYtRow();
+    h += rowFreeSeries({ more: 'tv' });
+    h += rowFreeOn('Plex', 'movie');
+    h += rowFreeOn('YouTube', 'movie');
+    h += topicRows();
+    h += row('Classic films', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: tm ? 0 : 1 });
     h += tmdbRow('Blockbusters this week', 'Opens in ' + (S.serv.join(', ') || 'your services'), '/trending/movie/week', '', { more: 'block' });
     h += row('Classic TV', 'Full episodes', () => iaSearch(Q.tv, 'tv', 18), { more: 'tv' });
     h += row('Documentaries', 'NASA, Prelinger and more', () => iaSearch(Q.docs, 'doc', 18), { more: 'doc' });
@@ -253,6 +347,11 @@ function renderHome() {
     h += row('Audiobooks', 'LibriVox', () => iaSearch(Q.books, 'listen', 18), { more: 'listen' });
   } else if (c === 'movie') {
     h += freeRow({ hero: 1 });
+    h += rowFreeOn('Plex', 'movie');
+    h += rowFreeOn('Pluto TV', 'movie');
+    h += rowFreeOn('Tubi', 'movie');
+    h += rowFreeOn('YouTube', 'movie');
+    h += rowFreeOn('Fandango at Home', 'movie');
     h += row('Most watched classics', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 30), { hero: 1 });
     h += row('Sci-fi and horror', '', () => iaSearch(Q.scifi, 'movie', 24));
     h += row('Noir, crime and mystery', '', () => iaSearch(Q.noir, 'movie', 24));
@@ -260,8 +359,14 @@ function renderHome() {
     h += row('Silent era', '', () => iaSearch(Q.silent, 'movie', 24));
     h += row('Cartoons', '', () => iaSearch(Q.cartoons, 'movie', 24));
   } else if (c === 'tv') {
-    h += row('Classic TV', 'Most watched', () => iaSearch(Q.tv, 'tv', 48), { hero: 1, grid: 1 });
+    h += rowNewSeries({ hero: 1 });
+    h += rowFreeSeries({ hero: 1 });
+    h += rowFreeOn('Plex', 'tv');
+    h += rowFreeOn('Pluto TV', 'tv');
+    h += tmdbRowL('Popular series', '', () => tmList('/trending/tv/week', '', 'tv'));
+    h += row('Classic TV', 'Full episodes, play in Lumen', () => iaSearch(Q.tv, 'tv', 36), { hero: 1, grid: 1 });
   } else if (c === 'doc') {
+    h += topicRows({ hero: 1 });
     h += docYtRow({ hero: 1 });
     h += row('Documentaries', 'Internet Archive', () => iaSearch(Q.docs, 'doc', 48), { hero: 1, grid: 1 });
   } else if (c === 'learn') {
@@ -270,7 +375,16 @@ function renderHome() {
   } else if (c === 'listen') {
     h += row('Audiobooks', 'LibriVox', () => iaSearch(Q.books, 'listen', 30), { hero: 1 });
     h += row('Live radio', 'Most played worldwide', () => radioTop(24));
+  } else if (c === 'youtube') {
+    if (!S.keys.yt) h += ytMsg('YouTube');
+    else {
+      h += row('Trending on YouTube', 'In your country', () => ytTrending(), { hero: 1 });
+      h += topicRows();
+      h += row('Lectures and explainers', 'MIT, Khan Academy, CrashCourse, NASA', async () => (await Promise.all(CHANNELS.map(([, ch]) => ytUploads(ch, 6).catch(() => [])))).flat());
+      h += row('Full-length films', 'Free on YouTube, where the owner allows playing here', () => ytSearch('full movie free official', 'movie', { max: 24, recent: false }));
+    }
   } else if (c === 'block') {
+    h += rowNewFilms({ hero: 1 });
     h += tmdbRow('Trending this week', 'Opens in your services', '/trending/movie/week', '', { hero: 1 });
     h += tmdbRow('Popular', '', '/movie/popular', '&region=' + S.region, {});
     h += tmdbRow('Top rated', '', '/movie/top_rated', '', {});
@@ -303,7 +417,7 @@ function renderProfile() {
 }
 function renderSettings() {
   $('main').innerHTML = `<section class="box"><div class="rh"><h2>Settings</h2></div><div class="dcols" style="margin-top:0">
-  <div><h3>My streaming services</h3><p class="empty" style="margin-top:0">Blockbusters list these first.</p><div class="prov">${SERV.map((s) => `<button class="chip" style="padding:8px 14px;${S.serv.includes(s) ? 'background:#fff;color:#1c1714;border-color:#fff' : ''}" data-serv="${esc(s)}" aria-pressed="${S.serv.includes(s)}">${esc(s)}</button>`).join('')}</div>
+  <div><h3>My accounts</h3><p class="empty" style="margin-top:0">Add the services you use. Sign in on each service’s own page inside Lumen; Lumen never sees your password.</p><ul class="lst">${SERVICES.map((v) => { const on = S.serv.includes(v.n); return `<li><span>${esc(v.n)}<br><small>${v.free ? 'Free' : 'Subscription'}${on ? ' · added' : ''}</small></span><span style="display:flex;gap:6px"><button class="btn${on ? '' : ' w'}" data-serv="${esc(v.n)}">${on ? I.check + ' Added' : I.plus + ' Add'}</button><button class="btn" data-svc="${esc(v.home)}">Sign in</button></span></li>`; }).join('')}</ul>
   <h3 style="margin-top:22px">Country for availability</h3><label class="fld"><span class="sr">Country</span><select id="region">${REGIONS.map(([c, n]) => `<option value="${c}"${c === S.region ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
   <form class="keys" id="keyForm"><h3>Free API keys</h3><p class="empty" style="margin-top:0">Optional. Each adds a source; everything else works without them.</p>
   <label class="fld">TMDB key or read token<input id="kTmdb" value="${esc(S.keys.tmdb)}" autocomplete="off" spellcheck="false"></label>
@@ -342,20 +456,20 @@ async function openDetail(key) {
       $('dList').innerHTML = list.length ? `<h3>${x.k === 'listen' ? 'Chapters' : list.length > 1 ? 'Episodes and parts' : 'Play'}</h3><ul class="lst">${list.slice(0, 80).map((f, i) => `<li><button data-play="${esc(key)}" data-ep="${i}"><span class="pb">${I.play}</span>${esc(short(epName(f, i), 70))}</button><small>${f.length ? fmt(+f.length) : ''}</small></li>`).join('')}</ul>` : '<div class="msg">This item has no streamable file. Try another title.</div>';
       facts([['Source', x.src], ['Licence', x.lic], ['Year', md.year || md.date], ['Length', md.runtime], ['Language', one(md.language)], ['Uploaded by', md.uploader ? 'Internet Archive member' : ''], ['Page', 'archive.org/details/' + x.ia]]);
       $('dFacts').insertAdjacentHTML('beforeend', `<div><span>More</span><a href="${esc(IA + '/details/' + encodeURIComponent(x.ia))}" data-ext style="color:var(--amber)">Open on archive.org</a></div>`);
-    } else if (x.tm) {
-      const j = await getJSON(tmUrl('/movie/' + x.tm, '&append_to_response=videos,watch/providers'), tmOpt());
+    } else if (x.tmType) {
+      const j = await getJSON(tmUrl('/' + (x.tmType || 'movie') + '/' + x.tm, '&append_to_response=videos,watch/providers'), tmOpt());
       if (!$('detail').classList.contains('on')) return;
       const tr = (j.videos?.results || []).find((v) => v.site === 'YouTube' && v.type === 'Trailer') || (j.videos?.results || []).find((v) => v.site === 'YouTube');
       x.trailer = tr ? tr.key : '';
       if (!tr) $('dActs').querySelector('[data-trailer]')?.remove();
-      $('dMeta').textContent = [x.y, j.runtime ? Math.floor(j.runtime / 60) + 'h ' + (j.runtime % 60) + 'm' : '', (j.genres || []).map((g) => g.name).join(', ')].filter(Boolean).join(' · ');
+      $('dMeta').textContent = [x.y, j.runtime ? Math.floor(j.runtime / 60) + 'h ' + (j.runtime % 60) + 'm' : j.number_of_seasons ? j.number_of_seasons + ' season' + (j.number_of_seasons > 1 ? 's' : '') : '', (j.genres || []).map((g) => g.name).join(', ')].filter(Boolean).join(' · ');
       const pr = (j['watch/providers']?.results || {})[S.region];
       const rname = (REGIONS.find((r) => r[0] === S.region) || [, S.region])[1];
       const groups = pr ? [['flatrate', 'With subscription'], ['free', 'Free'], ['ads', 'Free with ads'], ['rent', 'Rent'], ['buy', 'Buy']].flatMap(([g, lab]) => (pr[g] || []).map((p) => ({ ...p, lab }))) : [];
-      groups.sort((a, b) => (S.serv.some((s) => b.provider_name.includes(s)) - S.serv.some((s) => a.provider_name.includes(s))));
+      groups.sort((a, b) => mySvc(b.provider_name) - mySvc(a.provider_name) || ['Free', 'Free with ads'].includes(b.lab) - ['Free', 'Free with ads'].includes(a.lab));
       const seen = new Set(); const uniq = groups.filter((p) => !seen.has(p.provider_name + p.lab) && seen.add(p.provider_name + p.lab));
-      $('dList').innerHTML = `<h3>Where to watch in ${esc(rname)}</h3>${uniq.length ? `<ul class="lst">${uniq.slice(0, 12).map((p) => `<li><span style="display:flex;gap:10px;align-items:center">${p.logo_path ? `<img class="logo" src="https://image.tmdb.org/t/p/w92${esc(p.logo_path)}" alt="">` : ''}<span>${esc(p.provider_name)}<br><small>${esc(p.lab)}${S.serv.some((s) => p.provider_name.includes(s)) ? ' · in your services' : ''}</small></span></span><a class="btn" href="${esc(pr.link)}" data-ext>${I.ext} Open</a></li>`).join('')}</ul>` : `<div class="msg">Not streaming in ${esc(rname)} right now. Try another country in Settings.</div>`}`;
-      facts([['Source', 'TMDB'], ['Released', j.release_date], ['Rating', j.vote_average ? j.vote_average.toFixed(1) + ' / 10' : ''], ['Plays', 'In your streaming service']]);
+      $('dList').innerHTML = `<h3>Where to watch in ${esc(rname)}</h3>${uniq.length ? `<ul class="lst">${uniq.slice(0, 12).map((p) => `<li><span style="display:flex;gap:10px;align-items:center">${p.logo_path ? `<img class="logo" src="https://image.tmdb.org/t/p/w92${esc(p.logo_path)}" alt="">` : ''}<span>${esc(p.provider_name)}<br><small>${esc(p.lab)}${mySvc(p.provider_name) ? ' · in your services' : ''}</small></span></span>${(() => { const v = svcOf(p.provider_name); const u = v && v.search ? v.search + encodeURIComponent(x.t) : pr.link; return `<button class="btn${mySvc(p.provider_name) || /Free/.test(p.lab) ? ' w' : ''}" data-svc="${esc(u)}">${I.playI} Watch</button>`; })()}</li>`).join('')}</ul>` : `<div class="msg">Not streaming in ${esc(rname)} right now. Try another country in Settings.</div>`}`;
+      facts([['Source', 'TMDB'], ['Released', j.release_date || j.first_air_date], ['Rating', j.vote_average ? j.vote_average.toFixed(1) + ' / 10' : ''], ['Plays', 'In your streaming service']]);
     } else {
       $('dList').innerHTML = '';
       facts([['Source', x.src], ['Licence', x.lic], ['Year', x.y]]);
@@ -412,7 +526,7 @@ async function openPlayer(key, ep) {
 }
 async function playTrailer(key) {
   const x = ITEMS.get(key); if (!x) return;
-  if (x.trailer === undefined) { try { const j = await getJSON(tmUrl('/movie/' + x.tm + '/videos'), tmOpt()); const t = j.results.find((v) => v.site === 'YouTube' && v.type === 'Trailer') || j.results.find((v) => v.site === 'YouTube'); x.trailer = t ? t.key : ''; } catch { x.trailer = ''; } }
+  if (x.trailer === undefined) { try { const j = await getJSON(tmUrl('/' + (x.tmType || 'movie') + '/' + x.tm + '/videos'), tmOpt()); const t = j.results.find((v) => v.site === 'YouTube' && v.type === 'Trailer') || j.results.find((v) => v.site === 'YouTube'); x.trailer = t ? t.key : ''; } catch { x.trailer = ''; } }
   if (!x.trailer) return toast('No trailer found for this film.');
   showYT(x.trailer, x.t + ' · Trailer', 'Trailer on YouTube · the full film plays in your streaming service');
 }
@@ -569,9 +683,10 @@ document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.ta
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-ext]');
   if (a) { e.preventDefault(); L.openExternal(a.href); return; }
-  const t = e.target.closest('[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
+  const t = e.target.closest('[data-svc],[data-open],[data-play],[data-resume],[data-trailer],[data-wl],[data-dlurl],[data-show],[data-hero],[data-cat],[data-close],[data-toast],[data-serv],[data-retry],#clr,#openSign,#out,#userBtn,#bell');
   if (!t) { $('spdMenu').classList.remove('on'); if (e.target.classList.contains('sheet')) closeSheets(); return; }
   const d = t.dataset;
+  if (d.svc) { L.openService(d.svc); return; }
   if (d.toast !== undefined) { toast(d.toast); return; }
   if (d.close !== undefined) { closeSheets(); return; }
   if (d.open) { openDetail(d.open); return; }
@@ -590,7 +705,7 @@ document.addEventListener('click', (e) => {
   if (d.show) { const x = S.dl[d.show]; if (x) L.showFile(x.path); return; }
   if (d.hero) { S.hero += +d.hero; drawHero(); return; }
   if (d.cat) { S.cat = d.cat; S.hero = 0; S.q = ''; $('q').value = ''; renderPills(); if (location.hash && location.hash !== '#home') location.hash = 'home'; else renderView(); window.scrollTo(0, 0); $('main').scrollTo(0, 0); return; }
-  if (d.serv) { const i = S.serv.indexOf(d.serv); i < 0 ? S.serv.push(d.serv) : S.serv.splice(i, 1); store.set('serv', S.serv); renderSettings(); return; }
+  if (d.serv) { const i = S.serv.indexOf(d.serv); i < 0 ? S.serv.push(d.serv) : S.serv.splice(i, 1); store.set('serv2', S.serv); renderSettings(); return; }
   if (d.retry !== undefined) { renderView(); return; }
   if (t.id === 'clr') { S.q = ''; $('q').value = ''; renderView(); return; }
   if (t.id === 'openSign' || (t.id === 'userBtn' && !S.user)) { openSign(); return; }

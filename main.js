@@ -1,7 +1,7 @@
 // Lumen desktop app: main process.
 // Serves the interface from a private local web server (YouTube embeds refuse file:// pages),
 // opens outside links in the default browser, and saves downloads to ~/Downloads/Lumen.
-const { app, BrowserWindow, shell, ipcMain, session } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, session, Menu } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -141,6 +141,38 @@ function autoCheck() {
   checkUpdate().then((u) => { if (u.available) sendUpdate({ state: 'available', version: u.latest, current: u.current }); }).catch(() => {});
 }
 
+
+/* ---------- streaming services in a Lumen window ----------
+   Opens the service's own website (Netflix, HBO Max, Pluto TV...) in its own window with a saved session,
+   so you sign in once on their page. Lumen never sees the password. */
+const svcWindows = new Map();
+function openService(url) {
+  const host = new URL(url).hostname;
+  const existing = svcWindows.get(host);
+  if (existing && !existing.isDestroyed()) { existing.loadURL(url); existing.show(); existing.focus(); return; }
+  const w = new BrowserWindow({
+    width: 1280, height: 800, minWidth: 480, minHeight: 360, backgroundColor: '#000', autoHideMenuBar: true, title: 'Lumen',
+    webPreferences: { partition: 'persist:services', contextIsolation: true, sandbox: true, nodeIntegration: false }
+  });
+  svcWindows.set(host, w);
+  w.on('closed', () => svcWindows.delete(host));
+  // Links that would open a new window stay in this one
+  w.webContents.setWindowOpenHandler(({ url: u }) => { if (isHttps(u)) w.loadURL(u); return { action: 'deny' }; });
+  w.webContents.on('context-menu', () => {
+    Menu.buildFromTemplate([
+      { label: 'Back', enabled: w.webContents.navigationHistory.canGoBack(), click: () => w.webContents.navigationHistory.goBack() },
+      { label: 'Forward', enabled: w.webContents.navigationHistory.canGoForward(), click: () => w.webContents.navigationHistory.goForward() },
+      { label: 'Reload', click: () => w.webContents.reload() },
+      { type: 'separator' },
+      { label: 'Open in browser', click: () => shell.openExternal(w.webContents.getURL()) }
+    ]).popup({ window: w });
+  });
+  w.webContents.on('before-input-event', (e, input) => {
+    if ((input.meta || input.control) && input.key === '[' && w.webContents.navigationHistory.canGoBack()) { w.webContents.navigationHistory.goBack(); e.preventDefault(); }
+  });
+  w.loadURL(url);
+}
+
 async function createWindow() {
   origin = origin || await startServer();
   win = new BrowserWindow({
@@ -168,6 +200,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('open-external', (_e, url) => { if (isHttps(url)) return shell.openExternal(url); });
+  ipcMain.handle('open-service', (_e, url) => { if (isHttps(url)) openService(url); });
   ipcMain.handle('download', (_e, url) => {
     try { const u = new URL(url); if (u.protocol === 'https:' && DL_HOSTS.test(u.hostname)) { win.webContents.downloadURL(url); return true; } } catch {}
     return false;
