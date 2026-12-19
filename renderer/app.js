@@ -305,7 +305,7 @@ function row(title, sub, loader, opts = {}) {
       if (tok !== renderToken || !$(id)) return;
       const body = xs.length ? (opts.grid ? `<div class="gridc">${xs.map(card).join('')}</div>` : `<div class="strip">${xs.map(card).join('')}</div>`) : '<div class="msg">No titles found.</div>';
       $(id).querySelector('.strip,.gridc').outerHTML = body;
-      if (opts.hero && !S.heroPool.length) { S.heroPool = xs.slice(0, 6); S.hero = 0; drawHero(); }
+      if (opts.hero && !S.heroPool.length && xs.length) { S.heroPool = xs.slice(0, 6); S.hero = 0; drawHero(); }
     } catch (e) {
       if (tok !== renderToken || !$(id)) return;
       if (opts.hero && !S.heroPool.length && $('heroSlot')) $('heroSlot').innerHTML = '';
@@ -379,7 +379,7 @@ function renderHome() {
     h += yt ? row('Full films', 'Free on official channels · plays in Lumen', ytFilms, { more: 'movie', hero: 1 }) : '';
     h += yt ? row('New documentaries', 'National Geographic, DW, Free Documentary, Real Stories, Timeline · plays in Lumen', ytDocs, { more: 'doc' }) : '';
     h += topicRows();
-    h += row('Classic films', 'Full films · plays in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: yt ? 0 : 1 });
+    h += row('Classic films', 'Full films · plays in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: 1 });
     h += row('Classic TV', 'Full episodes · plays in Lumen', () => iaSearch(Q.tv, 'tv', 18), { more: 'tv' });
     h += row('More documentaries', 'NASA, Prelinger and more · plays in Lumen', () => iaSearch(Q.docs, 'doc', 18), { more: 'doc' });
     // Then your subscriptions and the free streaming services
