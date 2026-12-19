@@ -374,21 +374,23 @@ function renderHome() {
   const c = S.cat;
   let h = (c === 'block' && !S.keys.tmdb) || (c === 'youtube' && !S.keys.yt) ? '' : '<div id="heroSlot">' + heroHTML() + '</div>';
   if (c === 'all') {
-    const tm = !!S.keys.tmdb;
-    h += rowNewFilms({ more: 'block', hero: tm ? 1 : 0 });
+    const yt = !!S.keys.yt;
+    // Lumen's own player first: full films and documentaries that play right here
+    h += yt ? row('Full films', 'Free on official channels · plays in Lumen', ytFilms, { more: 'movie', hero: 1 }) : '';
+    h += yt ? row('New documentaries', 'National Geographic, DW, Free Documentary, Real Stories, Timeline · plays in Lumen', ytDocs, { more: 'doc' }) : '';
+    h += topicRows();
+    h += row('Classic films', 'Full films · plays in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: yt ? 0 : 1 });
+    h += row('Classic TV', 'Full episodes · plays in Lumen', () => iaSearch(Q.tv, 'tv', 18), { more: 'tv' });
+    h += row('More documentaries', 'NASA, Prelinger and more · plays in Lumen', () => iaSearch(Q.docs, 'doc', 18), { more: 'doc' });
+    // Then your subscriptions and the free streaming services
+    h += rowNewFilms({ more: 'block' });
     h += rowNewSeries({ more: 'tv' });
     if (S.keys.tmdb) myPaid().forEach((n) => { h += rowOnMine(n, 'movie', { hideIfMissing: 1 }); h += rowOnMine(n, 'tv', { hideIfMissing: 1 }); });
     h += freeRow({ more: 'movie' });
     h += rowFreeSeries({ more: 'tv' });
-    h += S.keys.yt ? row('Full films free on YouTube', 'FilmRise, Popcornflix, Paramount Movies and more · play in Lumen', ytFilms) : '';
     h += S.keys.tmdb ? '<div class="rh" style="margin-top:26px"><h2 style="font-size:24px">Free movies on streaming services</h2></div>' : '';
     if (S.keys.tmdb) ['Plex', 'Pluto TV', 'Tubi', 'YouTube', 'Rakuten TV', 'Fandango at Home'].forEach((n) => { h += rowFreeOn(n, 'movie', { hideIfMissing: 1 }); });
-    h += S.keys.yt ? row('Full documentaries', 'DW, Free Documentary, Real Stories, Timeline · play in Lumen', ytDocs, { more: 'doc' }) : '';
-    h += topicRows();
-    h += row('Classic films', 'Free full films, play in Lumen', () => iaSearch(Q.movies, 'movie', 24), { more: 'movie', hero: tm ? 0 : 1 });
     h += tmdbRow('Blockbusters this week', 'Opens in ' + (S.serv.join(', ') || 'your services'), '/trending/movie/week', '', { more: 'block' });
-    h += row('Classic TV', 'Full episodes', () => iaSearch(Q.tv, 'tv', 18), { more: 'tv' });
-    h += row('Documentaries', 'NASA, Prelinger and more', () => iaSearch(Q.docs, 'doc', 18), { more: 'doc' });
     h += ytRow();
     h += row('Audiobooks', 'LibriVox', () => iaSearch(Q.books, 'listen', 18), { more: 'listen' });
   } else if (c === 'movie') {
